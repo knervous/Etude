@@ -1,0 +1,313 @@
+import type { Score, ScoreNote } from '../score/types'
+
+export type Mode = 'wait' | 'play' | 'listen'
+/** good: right note in time · early/late: right note outside the tight window · retry: right note after a wrong one (wait mode) · missed: never played (play mode). */
+export type Result = 'good' | 'early' | 'late' | 'retry' | 'missed'
+export type Judgement = 'match' | 'wrong' | 'ignored'
+
+export interface EngineSettings {
+  mode: Mode
+  /** Playback speed factor: 1 is the score's own tempo. */
+  tempo: number
+  /** Staves the player plays. */
+  practise: number[]
+  /** Whether the other staves sound. */
+  accompany: boolean
+  /** Measure indices, inclusive. */
+  loop: { from: number; to: number } | null
+  /** Timing windows in real milliseconds (play mode). */
+  goodMs: number
+  okMs: number
+}
+
+export const defaultSettings: EngineSettings = {
+  mode: 'wait',
+  tempo: 1,
+  practise: [],
+  accompany: true,
+  loop: null,
+  goodMs: 90,
+  okMs: 250,
+}
+
+export interface Stats {
+  good: number
+  early: number
+  late: number
+  retry: number
+  missed: number
+  wrong: number
+  /** Practised notes in the current pass range. */
+  total: number
+}
+
+export interface Step {
+  onMs: number
+  notes: ScoreNote[]
+}
+
+export interface EngineEvents {
+  result?(note: ScoreNote, result: Result | null): void
+  wrong?(pitch: number): void
+  /** A note the app should sound: its real-time length is durMs / tempo. */
+  play?(note: ScoreNote, realDurMs: number): void
+  step?(step: Step | null): void
+  finished?(stats: Stats): void
+  pass?(stats: Stats): void
+}
+
+const emptyStats = (total: number): Stats => ({ good: 0, early: 0, late: 0, retry: 0, missed: 0, wrong: 0, total })
+
+function lowerBound<T>(items: T[], value: number, key: (t: T) => number): number {
+  let lo = 0
+  let hi = items.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (key(items[mid]) < value) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+export class PracticeEngine {
+  readonly score: Score
+  settings: EngineSettings
+  events: EngineEvents
+  position = 0
+  running = false
+  waiting = false
+  finished = false
+  results = new Map<string, Result>()
+  stats: Stats = emptyStats(0)
+  steps: Step[] = []
+  stepIndex = 0
+
+  private practised: ScoreNote[] = []
+  private autoplay: ScoreNote[] = []
+  private autoCursor = 0
+  private missCursor = 0
+  private stepHadWrong = false
+  private lastReal = 0
+  private byId: Map<string, ScoreNote>
+
+  constructor(score: Score, settings: Partial<EngineSettings> = {}, events: EngineEvents = {}) {
+    this.score = score
+    this.settings = { ...defaultSettings, practise: score.staves, ...settings }
+    this.events = events
+    this.byId = new Map(score.notes.map((n) => [n.id, n]))
+    this.rebuild()
+    this.seek(this.rangeStart())
+  }
+
+  configure(patch: Partial<EngineSettings>): void {
+    const before = this.settings
+    this.settings = { ...before, ...patch }
+    const structural =
+      patch.mode !== undefined && patch.mode !== before.mode ||
+      patch.practise !== undefined && patch.practise.join() !== before.practise.join() ||
+      patch.accompany !== undefined && patch.accompany !== before.accompany ||
+      patch.loop !== undefined && JSON.stringify(patch.loop) !== JSON.stringify(before.loop)
+    if (!structural) return
+    this.rebuild()
+    const start = this.rangeStart()
+    const end = this.rangeEnd()
+    this.seek(this.position < start || this.position >= end ? start : this.position)
+  }
+
+  /** Score time at which the current pass starts (loop start or 0). */
+  rangeStart(): number {
+    const loop = this.settings.loop
+    return loop ? this.score.measures[loop.from]?.startMs ?? 0 : 0
+  }
+
+  rangeEnd(): number {
+    const loop = this.settings.loop
+    if (!loop) return this.score.endMs
+    return this.score.measures[loop.to + 1]?.startMs ?? this.score.endMs
+  }
+
+  currentStep(): Step | null {
+    return this.settings.mode === 'wait' ? this.steps[this.stepIndex] ?? null : null
+  }
+
+  measureAt(ms: number): number {
+    const i = lowerBound(this.score.measures, ms + 0.5, (m) => m.startMs) - 1
+    return Math.max(0, i)
+  }
+
+  private rebuild(): void {
+    const { mode, practise, accompany } = this.settings
+    const mine = new Set(mode === 'listen' ? [] : practise)
+    this.practised = this.score.notes.filter((n) => mine.has(n.staff) && !n.grace)
+    this.autoplay = this.score.notes.filter((n) => (mine.has(n.staff) ? false : mode === 'listen' || accompany))
+    const steps: Step[] = []
+    for (const n of this.practised) {
+      const last = steps[steps.length - 1]
+      if (last && Math.abs(last.onMs - n.onMs) < 1) last.notes.push(n)
+      else steps.push({ onMs: n.onMs, notes: [n] })
+    }
+    this.steps = steps
+  }
+
+  seek(ms: number): void {
+    const start = this.rangeStart()
+    const end = this.rangeEnd()
+    this.position = Math.min(Math.max(ms, 0), this.score.endMs)
+    this.finished = false
+    this.waiting = false
+    this.stepHadWrong = false
+    for (const [id] of this.results) {
+      this.results.delete(id)
+      const note = this.byId.get(id)
+      if (note) this.events.result?.(note, null)
+    }
+    this.autoCursor = lowerBound(this.autoplay, this.position - 0.5, (n) => n.onMs)
+    this.missCursor = lowerBound(this.practised, this.position - 0.5, (n) => n.onMs)
+    this.stepIndex = lowerBound(this.steps, this.position - 0.5, (s) => s.onMs)
+    const inRange = this.practised.filter((n) => n.onMs >= Math.max(start, this.position - 0.5) && n.onMs < end)
+    this.stats = emptyStats(inRange.length)
+    this.events.step?.(this.currentStep())
+  }
+
+  start(realNow: number): void {
+    if (this.finished) this.seek(this.rangeStart())
+    this.running = true
+    this.lastReal = realNow
+  }
+
+  pause(): void {
+    this.running = false
+    this.waiting = false
+  }
+
+  /** Advance the clock to realNow (performance.now() milliseconds). */
+  update(realNow: number): void {
+    if (!this.running) {
+      this.lastReal = realNow
+      return
+    }
+    const { tempo, mode, loop } = this.settings
+    // In wait mode the player may get ahead of the clock; catch up quickly but smoothly rather than jump,
+    // so the cursor stays with the player and accompaniment in between still sounds in order.
+    let rate = tempo
+    const lastDone = mode === 'wait' && this.stepIndex > 0 ? this.steps[this.stepIndex - 1] : undefined
+    if (lastDone && lastDone.onMs - this.position > 5) rate = tempo * Math.min(4, 1 + (lastDone.onMs - this.position) / 300)
+    let target = this.position + (realNow - this.lastReal) * rate
+    this.lastReal = realNow
+
+    this.waiting = false
+    const step = mode === 'wait' ? this.steps[this.stepIndex] : undefined
+    if (step) {
+      // Stop just before the step so notes of other staves at the same instant sound with the player's notes.
+      const limit = step.onMs - 0.5
+      if (target >= limit) {
+        target = Math.max(this.position, limit)
+        this.waiting = true
+      }
+    }
+
+    const end = this.rangeEnd()
+    if (target >= end && !(mode === 'wait' && step && step.onMs < end)) {
+      this.cross(this.position, end)
+      this.position = end
+      if (loop) {
+        this.events.pass?.({ ...this.stats })
+        this.seek(this.rangeStart())
+        this.lastReal = realNow
+        return
+      }
+      this.running = false
+      this.finished = true
+      this.events.finished?.({ ...this.stats })
+      return
+    }
+    this.cross(this.position, target)
+    this.position = target
+  }
+
+  private cross(from: number, to: number): void {
+    const { tempo, mode, okMs } = this.settings
+    while (this.autoCursor < this.autoplay.length && this.autoplay[this.autoCursor].onMs < to) {
+      const n = this.autoplay[this.autoCursor++]
+      if (n.onMs >= from - 1) this.events.play?.(n, n.durMs / tempo)
+    }
+    if (mode !== 'play') return
+    const window = okMs * tempo
+    while (this.missCursor < this.practised.length && this.practised[this.missCursor].onMs + window < to) {
+      const n = this.practised[this.missCursor++]
+      if (!this.results.has(n.id)) this.mark(n, 'missed')
+    }
+  }
+
+  private mark(note: ScoreNote, result: Result): void {
+    this.results.set(note.id, result)
+    this.stats[result]++
+    this.events.result?.(note, result)
+  }
+
+  /** A key went down. realTime is the event's performance.now() timestamp. */
+  noteOn(pitch: number, realTime: number): Judgement {
+    const { mode, tempo, goodMs, okMs } = this.settings
+    if (mode === 'listen') return 'ignored'
+
+    if (mode === 'wait') {
+      const step = this.steps[this.stepIndex]
+      if (!step) return 'ignored'
+      const open = step.notes.filter((n) => n.pitch === pitch && !this.results.has(n.id))
+      if (open.length) {
+        for (const n of open) this.mark(n, this.stepHadWrong ? 'retry' : 'good')
+        if (step.notes.every((n) => this.results.has(n.id))) {
+          this.stepIndex++
+          this.stepHadWrong = false
+          this.events.step?.(this.currentStep())
+        }
+        // Playing the first note starts the clock: no need to reach for the space bar.
+        if (!this.running) this.start(realTime)
+        return 'match'
+      }
+      if (step.notes.some((n) => n.pitch === pitch)) return 'ignored'
+      if (this.isGraceNear(pitch, step.onMs)) return 'ignored'
+      this.stats.wrong++
+      this.stepHadWrong = true
+      this.events.wrong?.(pitch)
+      return 'wrong'
+    }
+
+    // Play-along: match the nearest unplayed note of that pitch inside the window.
+    const at = this.running ? this.position - (this.lastReal - realTime) * tempo : this.position
+    const window = okMs * tempo
+    let best: ScoreNote | null = null
+    for (let i = lowerBound(this.practised, at - window, (n) => n.onMs); i < this.practised.length; i++) {
+      const n = this.practised[i]
+      if (n.onMs > at + window) break
+      if (n.pitch !== pitch || this.results.has(n.id)) continue
+      if (!best || Math.abs(n.onMs - at) < Math.abs(best.onMs - at)) best = n
+    }
+    if (!best) {
+      if (this.isGraceNear(pitch, at)) return 'ignored'
+      this.stats.wrong++
+      this.events.wrong?.(pitch)
+      return 'wrong'
+    }
+    const offset = (at - best.onMs) / tempo
+    this.mark(best, Math.abs(offset) <= goodMs ? 'good' : offset < 0 ? 'early' : 'late')
+    return 'match'
+  }
+
+  private isGraceNear(pitch: number, ms: number): boolean {
+    const mine = new Set(this.settings.practise)
+    const i = lowerBound(this.score.notes, ms - 1500, (n) => n.onMs)
+    for (let k = i; k < this.score.notes.length && this.score.notes[k].onMs <= ms + 200; k++) {
+      const n = this.score.notes[k]
+      if (n.grace && n.pitch === pitch && mine.has(n.staff)) return true
+    }
+    return false
+  }
+
+  accuracy(): number | null {
+    const s = this.stats
+    const judged = s.good + s.early + s.late + s.retry + s.missed
+    if (!judged) return null
+    return Math.round((100 * (s.good + 0.5 * (s.early + s.late + s.retry))) / (judged + s.wrong * 0.5))
+  }
+}
