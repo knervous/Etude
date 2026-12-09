@@ -99,7 +99,7 @@ export function LoopChip({ session }: { session: Session }) {
   )
 }
 
-export function SettingsPanel({ session }: { session: Session }) {
+export function SettingsPanel({ session, onCalibrate }: { session: Session; onCalibrate: () => void }) {
   const { prefs, input } = session
   const set = (patch: Partial<Prefs>) => session.setPrefs(patch)
   const midiText = {
@@ -174,6 +174,10 @@ export function SettingsPanel({ session }: { session: Session }) {
             <button className="link" onClick={() => void input.enableMidi()}>Retry</button>
           )}
         </p>
+        <div className="row">
+          <span className="label">Timing correction: <b className="value">{prefs.latency} ms</b></span>
+          <button className="small-button" onClick={onCalibrate}>Check timing…</button>
+        </div>
         <p className="muted small">
           No keyboard? Computer keys A–; play C to E (W E T Y U O P are the black keys); Z and X shift the octave (now {input.octave}).
         </p>

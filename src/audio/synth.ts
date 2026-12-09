@@ -71,6 +71,20 @@ export class Synth {
     this.synth?.noteOff(channel, pitch)
   }
 
+  /** Sustain pedal (CC64). */
+  pedal(channel: number, down: boolean): void {
+    this.synth?.controllerChange(channel, 64 as never, down ? 127 : 0)
+  }
+
+  /** performance.now() time at which a sound scheduled for AudioContext time `at` reaches the speakers. */
+  perfTimeOf(at: number): number {
+    const ts = this.ctx.getOutputTimestamp?.()
+    if (ts?.contextTime !== undefined && ts.performanceTime !== undefined && ts.performanceTime > 0) {
+      return ts.performanceTime + (at - ts.contextTime) * 1000
+    }
+    return performance.now() + (at - this.ctx.currentTime) * 1000 + (this.ctx.outputLatency || this.ctx.baseLatency || 0) * 1000
+  }
+
   silence(): void {
     this.synth?.stopAll(true)
   }

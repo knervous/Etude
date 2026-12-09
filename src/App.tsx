@@ -3,6 +3,7 @@ import type { Mode } from './practice/engine'
 import { Session, type Hands, type PieceEntry, type Prefs, type Summary } from './session'
 import { barShort } from './score/types'
 import { BarStrip } from './ui/BarStrip'
+import { Calibration } from './ui/Calibration'
 import { LoopChip, MetronomeToggle, Segmented, SettingsPanel, TempoControl } from './ui/Controls'
 import { LibraryIcon, PauseIcon, PlayIcon, RestartIcon, SettingsIcon } from './ui/icons'
 import { Popover } from './ui/Popover'
@@ -46,6 +47,7 @@ export default function App() {
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [indexError, setIndexError] = useState<string | null>(null)
   const [shownSummary, setShownSummary] = useState<Summary | null>(null)
+  const [calibrating, setCalibrating] = useState(false)
   // Open the results panel when a full run-through finishes (loop passes get a toast instead).
   useEffect(() => session.on('summary', (s) => {
     if (!s.loop) setShownSummary(s)
@@ -78,6 +80,10 @@ export default function App() {
   useEffect(() => {
     const typing = (e: KeyboardEvent) => e.target instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && (e.target as HTMLInputElement).type !== 'range'
     const down = (e: KeyboardEvent) => {
+      if (calibrating) {
+        if (session.input.handleKey(e, true)) e.preventDefault()
+        return
+      }
       if (libraryOpen || shownSummary || typing(e)) return
       if (session.input.handleKey(e, true)) {
         e.preventDefault()
@@ -119,7 +125,7 @@ export default function App() {
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
     }
-  }, [session, libraryOpen, shownSummary])
+  }, [session, libraryOpen, shownSummary, calibrating])
 
   const part = score?.parts[session.partIndex]
   const twoHands = part?.staves.length === 2
@@ -189,7 +195,7 @@ export default function App() {
         <MetronomeToggle session={session} />
         <LoopChip session={session} />
         <Popover label="Settings" button={<SettingsIcon />} className="settings-popover">
-          <SettingsPanel session={session} />
+          <SettingsPanel session={session} onCalibrate={() => setCalibrating(true)} />
         </Popover>
       </header>
 
@@ -239,6 +245,7 @@ export default function App() {
         )}
       </footer>
 
+      {calibrating && <Calibration session={session} onClose={() => setCalibrating(false)} />}
       {shownSummary && <SummaryPanel session={session} data={shownSummary} onClose={() => setShownSummary(null)} />}
       {libraryOpen && (
         <Library

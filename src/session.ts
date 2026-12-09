@@ -131,6 +131,9 @@ export class Session extends Emitter<Events> {
     super()
     this.prefs = { ...defaultPrefs, ...JSON.parse(localStorage.getItem('etude.prefs') ?? '{}') }
     this.input.onNote((e) => this.onInput(e))
+    this.input.onPedal((down) => {
+      if (this.prefs.echo) this.synth?.pedal(ECHO_CHANNEL, down)
+    })
     this.input.onChange(() => this.emit('change', undefined))
     void this.input.enableMidi()
     const tick = (now: number) => {
@@ -373,7 +376,18 @@ export class Session extends Emitter<Events> {
     this.synth.program(ECHO_CHANNEL, 0)
   }
 
+  /** While set, key presses go here instead of to the practice engine (the timing check uses it). */
+  private capture: ((e: NoteInput) => void) | null = null
+
+  setCapture(fn: ((e: NoteInput) => void) | null): void {
+    this.capture = fn
+  }
+
   private onInput(e: NoteInput): void {
+    if (this.capture) {
+      if (e.on) this.capture(e)
+      return
+    }
     if (e.on) {
       if (e.source !== 'midi' && !this.audioReady) void this.enableAudio()
       if (e.source !== 'midi' || this.prefs.echo) this.synth?.noteOn(ECHO_CHANNEL, e.pitch, e.velocity)
