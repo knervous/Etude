@@ -112,10 +112,23 @@ button.link { border: none; background: none; color: var(--accent); padding: 0; 
 .staff-content g.note { cursor: pointer; }
 .staff-content g.note.cur { fill: #2563eb; color: #2563eb; stroke: #2563eb; }
 .staff-content g.note.res-good { fill: #15803d; color: #15803d; stroke: #15803d; }
-.staff-content g.note.res-early, .staff-content g.note.res-late, .staff-content g.note.res-retry { fill: #c27803; color: #c27803; stroke: #c27803; }
+.staff-content g.note.res-early { fill: #0e7490; color: #0e7490; stroke: #0e7490; }
+.staff-content g.note.res-late { fill: #c27803; color: #c27803; stroke: #c27803; }
+.staff-content g.note.res-retry, .staff-content g.note.res-hinted { fill: #c27803; color: #c27803; stroke: #c27803; }
+/* Second tries and hinted notes: hollow heads, so they stay distinct from clean ones without colour alone. */
+.staff-content g.note.res-retry .notehead use, .staff-content g.note.res-hinted .notehead use { fill: rgba(194, 120, 3, 0.18); stroke: #c27803; stroke-width: 40px; }
 .staff-content g.note.res-missed { fill: #dc2626; color: #dc2626; stroke: #dc2626; }
 .staff-content g.note g.verse { fill: #1b1f27; color: #1b1f27; stroke: none; } /* lyrics live inside note groups; keep them black */
-.staff-cursor { position: absolute; left: 8px; top: 8px; width: 18px; border-radius: 9px; background: rgba(91, 141, 239, 0.16); border: 2px solid rgba(91, 141, 239, 0.55); pointer-events: none; display: none; }
+.staff-cursor { position: absolute; left: 0; top: 0; width: 18px; border-radius: 9px; background: rgba(91, 141, 239, 0.16); border: 2px solid rgba(91, 141, 239, 0.55); pointer-events: none; display: none; }
+.staff-marks { position: absolute; left: 0; top: 0; pointer-events: none; }
+.staff-marks > div { position: absolute; }
+.staff-marks .ghost { border-radius: 50%; background: rgba(220, 38, 38, 0.82); transform: rotate(-20deg); box-shadow: 0 0 0 2px rgba(220, 38, 38, .18); animation: ghost 2.6s ease-out forwards; }
+.staff-marks .ledger { height: 1.5px; background: rgba(220, 38, 38, 0.8); margin-top: -0.75px; animation: ghost 2.6s ease-out forwards; }
+.staff-marks .ghost-acc { color: rgba(220, 38, 38, 0.9); line-height: 1; font-family: 'Bravura Text', 'Segoe UI Symbol', serif; animation: ghost 2.6s ease-out forwards; }
+.staff-marks .miss-label { transform: translateX(-50%); white-space: nowrap; background: #b91c1c; color: white; font: 600 12px/1 Inter, system-ui, sans-serif; padding: 5px 8px; border-radius: 7px; box-shadow: 0 4px 14px rgba(0,0,0,.25); animation: ghost 2.6s ease-out forwards; }
+@keyframes ghost { 0% { opacity: 0; } 6% { opacity: 1; } 75% { opacity: 1; } 100% { opacity: 0; } }
+.cursor-hint { position: absolute; left: 0; top: 0; display: none; pointer-events: none; background: #f59e0b; color: #1b1f27; font: 700 13px/1 Inter, system-ui, sans-serif; padding: 6px 9px; border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,.25); white-space: nowrap; animation: pop 160ms ease-out; }
+@keyframes pop { from { opacity: 0; } to { opacity: 1; } }
 .staff-cursor.waiting { background: rgba(245, 165, 36, 0.16); border-color: rgba(245, 165, 36, 0.8); }
 
 .roll { width: 100%; height: 100%; display: block; border-top: 1px solid var(--line); }

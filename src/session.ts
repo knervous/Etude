@@ -52,6 +52,10 @@ export interface Prefs {
   rollSeconds: number
   metronome: boolean
   countIn: boolean
+  /** Wait mode: show the keys when stuck (3 s, or after a wrong note). */
+  hints: boolean
+  /** Measured delay between hearing a note and the key press arriving, in ms. */
+  latency: number
 }
 
 const defaultPrefs: Prefs = {
@@ -67,6 +71,8 @@ const defaultPrefs: Prefs = {
   rollSeconds: 3,
   metronome: false,
   countIn: true,
+  hints: true,
+  latency: 0,
 }
 
 type Events = {
@@ -77,6 +83,7 @@ type Events = {
   step: Step | null
   rerender: void
   summary: Summary
+  wrong: { pitch: number; near: ScoreNote | null }
 }
 
 class Emitter<T extends Record<string, unknown>> {
@@ -260,12 +267,7 @@ export class Session extends Emitter<Events> {
     this.prefs = { ...before, ...patch }
     localStorage.setItem('etude.prefs', JSON.stringify(this.prefs))
     if (this.engine) {
-      this.engine.configure({
-        mode: this.prefs.mode,
-        tempo: this.prefs.tempo,
-        accompany: this.prefs.accompany,
-        practise: this.practiseStaves(),
-      })
+      this.engine.configure({ ...this.engineTiming(), mode: this.prefs.mode, tempo: this.prefs.tempo, accompany: this.prefs.accompany, practise: this.practiseStaves() })
     }
     if (patch.layout !== undefined && patch.layout !== before.layout || patch.zoom !== undefined && patch.zoom !== before.zoom) {
       this.emit('rerender', undefined)
@@ -281,6 +283,10 @@ export class Session extends Emitter<Events> {
     this.engine?.configure({ practise: this.practiseStaves() })
     this.synth?.silence()
     this.emit('change', undefined)
+  }
+
+  private engineTiming() {
+    return { latencyMs: this.prefs.latency, hintAfterMs: this.prefs.hints ? 3000 : null }
   }
 
   practiseStaves(): number[] {
@@ -326,8 +332,9 @@ export class Session extends Emitter<Events> {
       this.summary = null
       this.engine = new PracticeEngine(
         score,
-        { mode: this.prefs.mode, tempo: this.prefs.tempo, accompany: this.prefs.accompany, practise: this.practiseStaves(), loop: this.loopOn ? this.loop : null },
+        { ...this.engineTiming(), mode: this.prefs.mode, tempo: this.prefs.tempo, accompany: this.prefs.accompany, practise: this.practiseStaves(), loop: this.loopOn ? this.loop : null },
         {
+          wrong: (pitch, near) => this.emit('wrong', { pitch, near }),
           play: (n, dur) => this.synth?.noteOn(channelForPart(n.part), n.pitch, this.isPractised(n) ? 80 : 62, dur),
           result: (note, result) => this.emit('result', { note, result }),
           step: (s) => this.emit('step', s),

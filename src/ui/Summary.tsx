@@ -36,7 +36,7 @@ function TimingChart({ offsets, median }: { offsets: number[]; median: number | 
 export function SummaryPanel({ session, data, onClose }: { session: Session; data: SummaryData; onClose: () => void }) {
   const score = session.score
   const { stats, accuracy, previousBest } = data
-  const close = stats.early + stats.late + stats.retry
+  const close = stats.early + stats.late + stats.retry + stats.hinted
   const isBest = !data.loop && accuracy !== null && (previousBest === null || accuracy > previousBest)
   const bars = [...data.bars.entries()].filter(([, b]) => b.total > 0).sort((a, b) => a[0] - b[0])
   const scored = bars.map(([m, b]) => [m, accuracyOf(b) ?? 100] as const)

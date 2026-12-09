@@ -221,7 +221,7 @@ export default function App() {
         {stats && prefs.mode !== 'listen' && (
           <span className="stats">
             <b className="good" title="On time">✓ {stats.good}</b>
-            <b className="close" title="Early, late or second try">~ {stats.early + stats.late + stats.retry}</b>
+            <b className="close" title="Early, late, second try or after a hint">~ {stats.early + stats.late + stats.retry + stats.hinted}</b>
             <b className="missed" title="Missed">✗ {stats.missed}</b>
             <b className="wrong" title="Wrong keys">wrong {stats.wrong}</b>
             {accuracy !== null && <b>{accuracy}%</b>}

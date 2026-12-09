@@ -11,6 +11,7 @@ const COLORS = {
   good: '#22c55e',
   close: '#f5a524',
   missed: '#ef4444',
+  hint: '#f59e0b',
 }
 
 /**
@@ -128,12 +129,17 @@ export function RollView({ session, keysOnly = false }: { session: Session; keys
         if (sounding.has(p)) return BLACK.has(p % 12) ? '#64748b' : '#cbd5e1'
         return null
       }
+      // Next keys: always with the targets setting, otherwise only as a hint once the player is stuck.
       const expected = new Map<number, string>()
-      if (session.prefs.targets) for (const n of step?.notes ?? []) if (!engine.results.has(n.id)) expected.set(n.pitch, COLORS[handOf(score, n.staff) ?? 'single'])
+      const hinting = !session.prefs.targets
+      const shown = hinting ? engine.hint() : (step?.notes ?? []).filter((n) => !engine.results.has(n.id))
+      for (const n of shown) expected.set(n.pitch, hinting ? COLORS.hint : COLORS[handOf(score, n.staff) ?? 'single'])
+      const pulse = hinting ? 0.7 + 0.3 * Math.sin(performance.now() / 160) : 1
 
+      const hintFill = (p: number, black: boolean) => (expected.has(p) && hinting ? (black ? '#8a5a0a' : '#fde7b0') : null)
       for (const p of whites) {
         const [x, w] = keyRect(p)
-        ctx.fillStyle = keyColor(p) ?? '#f4f1ea'
+        ctx.fillStyle = keyColor(p) ?? hintFill(p, false) ?? '#f4f1ea'
         ctx.fillRect(x + 0.5, area + 1, w - 1, kh - 1)
         if (p % 12 === 0) {
           ctx.fillStyle = '#7b8494'
@@ -145,9 +151,10 @@ export function RollView({ session, keysOnly = false }: { session: Session; keys
       for (let p = lo; p <= hi; p++) {
         if (!BLACK.has(p % 12)) continue
         const [x, w] = keyRect(p)
-        ctx.fillStyle = keyColor(p) ?? '#1c2230'
+        ctx.fillStyle = keyColor(p) ?? hintFill(p, true) ?? '#1c2230'
         ctx.fillRect(x, area + 1, w, kh * 0.62)
       }
+      ctx.globalAlpha = pulse
       for (const [p, color] of expected) {
         const [x, w] = keyRect(p)
         const black = BLACK.has(p % 12)
@@ -157,6 +164,7 @@ export function RollView({ session, keysOnly = false }: { session: Session; keys
         ctx.arc(x + w / 2, cy, Math.max(3, w * 0.22), 0, Math.PI * 2)
         ctx.fill()
       }
+      ctx.globalAlpha = 1
     }
 
     const off = session.on('frame', draw)

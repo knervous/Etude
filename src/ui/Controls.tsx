@@ -142,6 +142,9 @@ export function SettingsPanel({ session }: { session: Session }) {
             <input type="range" min={25} max={90} step={5} value={prefs.zoom} aria-label="Notation size" onChange={(e) => set({ zoom: Number(e.target.value) })} />
           </div>
         )}
+        <Switch checked={prefs.hints} onChange={(hints) => set({ hints })} hint="Wait mode: after 3 s or a wrong note, name the note and light its key. Hinted notes count half.">
+          Help when I'm stuck
+        </Switch>
         {prefs.view !== 'staff' && (
           <Switch checked={prefs.targets} onChange={(targets) => set({ targets })} hint="Off trains reading: the keys only show what you press.">
             Light up the next keys

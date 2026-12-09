@@ -1,5 +1,6 @@
 import createVerovioModule from 'verovio/wasm'
 import { VerovioToolkit } from 'verovio/esm'
+import type { VerovioOptions } from 'verovio'
 
 let toolkit: Promise<VerovioToolkit> | null = null
 
@@ -9,7 +10,7 @@ export function getToolkit(): Promise<VerovioToolkit> {
   return toolkit
 }
 
-export const baseOptions = {
+export const baseOptions: VerovioOptions = {
   xmlIdSeed: 1,
   header: 'none',
   footer: 'none',
@@ -21,7 +22,11 @@ export const baseOptions = {
   pageMarginRight: 40,
   justifyVertically: false,
   mnumInterval: 1,
-} as const
+  // Written letter and octave on each note, for placing wrong-note ghosts and naming notes.
+  svgAdditionalAttribute: ['note@pname', 'note@oct'],
+  // Options persist between loads on one toolkit: reset the ones a piece may change.
+  transpose: '',
+}
 
 export function loadInto(tk: VerovioToolkit, data: ArrayBuffer, fileName: string): boolean {
   tk.setOptions({ ...baseOptions })

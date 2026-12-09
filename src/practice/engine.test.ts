@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PracticeEngine, type Result } from './engine'
+import { PracticeEngine, windowScale, type Result } from './engine'
 import type { Score, ScoreNote } from '../score/types'
 
 // Two bars of 4/4 at 120 bpm (500 ms a beat). Right hand on staff 1, left hand on staff 2.
@@ -115,12 +115,72 @@ describe('play-along mode', () => {
     expect(e.noteOn(60, 1600)).toBe('wrong')
   })
 
-  it('scales the windows with tempo', () => {
+  it('widens the windows as the tempo drops (by the square root, up to double)', () => {
+    expect(windowScale(1)).toBe(1)
+    expect(windowScale(0.5)).toBeCloseTo(Math.SQRT2)
+    expect(windowScale(0.1)).toBe(2)
     const { e, results } = harness({ mode: 'play', practise: [1], tempo: 0.5 })
     e.start(0)
     e.update(1100) // half speed: 1100 real ms = 550 score ms
-    expect(e.noteOn(74, 1100)).toBe('match') // 50 score ms = 100 real ms late
-    expect(results.r2).toBe('late')
+    expect(e.noteOn(74, 1100)).toBe('match') // 100 real ms late: inside the widened 127 ms
+    expect(results.r2).toBe('good')
+    e.update(2150)
+    expect(e.noteOn(76, 2150)).toBe('match') // 150 real ms late
+    expect(results.r3).toBe('late')
+  })
+
+  it("won't let a stray repeat of a pitch take the next note of that pitch", () => {
+    const notes = [note('a', 1, 72, 0), note('b', 1, 72, 400), note('c', 1, 74, 800)]
+    const e = new PracticeEngine({ ...score(), notes }, { mode: 'play', practise: [1] })
+    e.start(0)
+    e.update(5)
+    expect(e.noteOn(72, 5)).toBe('match')
+    e.update(150)
+    expect(e.noteOn(72, 150)).toBe('wrong') // 250 ms before 'b', but past half the 400 ms gap
+  })
+
+  it('subtracts the measured latency from each press', () => {
+    const { e, results } = harness({ mode: 'play', practise: [1], latencyMs: 60 })
+    e.start(0)
+    e.update(70)
+    e.noteOn(72, 70)
+    expect(results.r1).toBe('good')
+    expect(e.offsets).toEqual([10])
+  })
+})
+
+describe('hints and wrong notes', () => {
+  it('shows the keys after a hesitation and grades the note as hinted', () => {
+    const { e, results } = harness({ mode: 'wait', practise: [1] })
+    e.noteOn(72, 0)
+    e.update(600)
+    expect(e.hint()).toEqual([])
+    e.update(3000)
+    expect(e.hint()).toEqual([])
+    e.update(3700) // waiting since 600
+    expect(e.hint().map((n) => n.id)).toEqual(['r2'])
+    e.noteOn(74, 3800)
+    expect(results.r2).toBe('hinted')
+    expect(e.hint()).toEqual([])
+    expect(e.accuracy()).toBe(75)
+  })
+
+  it('shows the keys after a wrong note, and reports the note that was meant', () => {
+    const wrongs: Array<[number, string | undefined]> = []
+    const e = new PracticeEngine(score(), { mode: 'wait', practise: [1, 2] }, { wrong: (p, near) => wrongs.push([p, near?.id]) })
+    e.noteOn(72, 0)
+    e.noteOn(50, 10) // left hand C3 expected (48): the nearest open note is l1
+    expect(wrongs).toEqual([[50, 'l1']])
+    expect(e.hint().map((n) => n.id)).toEqual(['l1'])
+  })
+
+  it('gives no hints when they are off', () => {
+    const { e } = harness({ mode: 'wait', practise: [1], hintAfterMs: null })
+    e.noteOn(72, 0)
+    e.update(600)
+    e.noteOn(60, 600)
+    e.update(9000)
+    expect(e.hint()).toEqual([])
   })
 })
 
