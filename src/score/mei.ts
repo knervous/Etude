@@ -64,7 +64,7 @@ export function readMei(mei: string): MeiInfo {
       } else if (inScoreDef && (name === 'staffGrp' || name === 'staffDef')) {
         stack.pop()
       } else if (inScoreDef && name === 'label' && labelStart >= 0) {
-        const text = mei.slice(labelStart, m.index).replace(/<[^>]+>/g, '').trim()
+        const text = mei.slice(labelStart, m.index).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
         const owner = stack[stack.length - 1]
         if (owner && !owner.label && text) owner.label = text
         labelStart = -1
@@ -137,14 +137,34 @@ function partsFrom(root: GroupFrame | null, lyricStaves: Set<number>): MeiPartIn
   // Scores often hide part names; fall back to what the part looks like.
   const guess = (f: GroupFrame, fallback: string) =>
     f.staves.some((s) => lyricStaves.has(s)) && f.staves.length === 1 ? 'Voice' : f.staves.length === 2 ? 'Piano' : fallback
-  const toPart = (f: GroupFrame, fallback: string): MeiPartInfo => ({
-    name: f.label ?? f.children.find((c) => c.label)?.label ?? guess(f, fallback),
+  const toPart = (f: GroupFrame, i: number): MeiPartInfo => ({
+    name: f.label ?? guess(f, `Part ${i + 1}`),
     staves: [...f.staves],
     program: f.program ?? f.children.find((c) => c.program !== undefined)?.program ?? 0,
   })
-  if (root.kind === 'staffDef') return [toPart(root, 'Part 1')]
-  // A root group holding only staves joined by a brace (or barlines) is one keyboard part.
-  const onlyStaves = root.children.every((c) => c.kind === 'staffDef')
-  if (onlyStaves && (root.brace || root.barThru) && root.children.length <= 3) return [toPart(root, 'Piano')]
-  return root.children.map((c, i) => toPart(c, `Part ${i + 1}`))
+  // A group is one instrument when it is braced (a keyboard) or carries the part's own name or
+  // instrument. Other groups, such as the bracket round a choir's staves, hold separate parts.
+  const isOnePart = (f: GroupFrame) =>
+    f.brace || f.program !== undefined || (f.label !== undefined && f.children.every((c) => c.kind === 'staffDef' && !c.label))
+  const found: GroupFrame[] = []
+  const collect = (f: GroupFrame) => {
+    if (f.kind === 'staffDef' || (f !== root && isOnePart(f)) || (f === root && f.brace)) found.push(f)
+    else f.children.forEach(collect)
+  }
+  collect(root)
+  // Two bare staves joined by barlines with nothing else to go on: a keyboard part.
+  const bare = found.length === 2 && found.every((f) => f.kind === 'staffDef' && !f.label && f.program === undefined)
+  if (bare && root.barThru) return [toPart(root, 0)]
+  const parts = found.map(toPart)
+  // Number repeated names (four unlabelled voices become Voice 1-4).
+  const counts = new Map<string, number>()
+  for (const p of parts) counts.set(p.name, (counts.get(p.name) ?? 0) + 1)
+  const seen = new Map<string, number>()
+  for (const p of parts) {
+    if ((counts.get(p.name) ?? 0) < 2) continue
+    const n = (seen.get(p.name) ?? 0) + 1
+    seen.set(p.name, n)
+    p.name = `${p.name} ${n}`
+  }
+  return parts
 }

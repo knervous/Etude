@@ -35,6 +35,29 @@ describe('readMei', () => {
   })
 })
 
+describe('readMei part grouping', () => {
+  it('splits a bracketed choir into one part per staff', () => {
+    const info = readMei(`<scoreDef><staffGrp><staffGrp bar.thru="true"><grpSym symbol="bracket"/>
+      <staffDef n="1"><label>Soprano</label></staffDef><staffDef n="2"><label>Alto</label></staffDef>
+      <staffDef n="3"><label>Tenor</label></staffDef><staffDef n="4"><label>Bass</label></staffDef>
+      </staffGrp></staffGrp></scoreDef>`)
+    expect(info.parts.map((p) => `${p.name}:${p.staves.join('+')}`)).toEqual(['Soprano:1', 'Alto:2', 'Tenor:3', 'Bass:4'])
+  })
+
+  it('numbers parts that would share a name', () => {
+    const info = readMei(`<scoreDef><staffGrp><staffDef n="1"/><staffDef n="2"/><staffDef n="3"/></staffGrp></scoreDef>
+      <measure xml:id="m"><staff n="1"><layer><note xml:id="a"><verse><syl>la</syl></verse></note></layer></staff>
+      <staff n="2"><layer><note xml:id="b"><verse><syl>la</syl></verse></note></layer></staff></measure>`)
+    expect(info.parts.map((p) => p.name)).toEqual(['Voice 1', 'Voice 2', 'Part 3'])
+  })
+
+  it('keeps line breaks in labels as spaces', () => {
+    const info = readMei(`<scoreDef><staffGrp><staffDef n="1"><label>Chant<lb/>Voice</label></staffDef>
+      <staffGrp><grpSym symbol="brace"/><label>Piano</label><staffDef n="2"/><staffDef n="3"/></staffGrp></staffGrp></scoreDef>`)
+    expect(info.parts.map((p) => p.name)).toEqual(['Chant Voice', 'Piano'])
+  })
+})
+
 describe.skipIf(!hasLibrary)('buildScore on library pieces', () => {
   it('reads a two-staff piano piece', async () => {
     const s = await load('opentiles/arabesque-burgmuller.musicxml')
