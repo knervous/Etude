@@ -130,8 +130,9 @@ export class PracticeEngine {
     return this.settings.mode === 'wait' ? this.steps[this.stepIndex] ?? null : null
   }
 
+  /** The bar at ms. Allows 1 ms of slack, because the clock parks just before a waiting note. */
   measureAt(ms: number): number {
-    const i = lowerBound(this.score.measures, ms + 0.5, (m) => m.startMs) - 1
+    const i = lowerBound(this.score.measures, ms + 1, (m) => m.startMs) - 1
     return Math.max(0, i)
   }
 

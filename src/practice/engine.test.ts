@@ -61,6 +61,15 @@ describe('wait mode', () => {
     expect(e.position).toBeLessThan(1500) // and it still stops at the next unplayed step
   })
 
+  it('reports the bar of the note it waits on, even at a barline', () => {
+    const { e } = harness({ mode: 'wait', practise: [1] })
+    for (const [p, t] of [[72, 0], [74, 600], [76, 1200], [77, 1800]]) { e.update(t); e.noteOn(p, t) }
+    e.update(4000)
+    expect(e.waiting).toBe(true)
+    expect(e.position).toBeCloseTo(1999.5)
+    expect(e.measureAt(e.position)).toBe(1)
+  })
+
   it('counts a wrong note and grades the step as a retry', () => {
     const { e, results } = harness({ mode: 'wait', practise: [1] })
     e.noteOn(72, 0)
