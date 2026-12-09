@@ -68,6 +68,8 @@ export interface Score {
   /** Every played note drawn by each SVG note id, tie continuations included. */
   byGlyph: Map<string, ScoreNote[]>
   endMs: number
+  /** Opening tempo in quarter notes per minute, as marked (before the practice tempo). */
+  bpm: number
   /** Metronome beats: quarter notes in simple time, dotted quarters in 6/8, 9/8 and 12/8. */
   beats: Beat[]
   minPitch: number

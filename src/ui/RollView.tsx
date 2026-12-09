@@ -13,8 +13,11 @@ const COLORS = {
   missed: '#ef4444',
 }
 
-/** Falling notes onto a keyboard. Time runs downwards; the line above the keys is "now". */
-export function RollView({ session }: { session: Session }) {
+/**
+ * Falling notes onto a keyboard. Time runs downwards; the line above the keys is "now".
+ * With keysOnly it is just the keyboard: what you press, and the next keys if asked for.
+ */
+export function RollView({ session, keysOnly = false }: { session: Session; keysOnly?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {
@@ -53,7 +56,7 @@ export function RollView({ session }: { session: Session }) {
         const left = whiteIndex.get(p - 1)
         return left === undefined ? [-100, 0] : [(left + 1) * ww - ww * 0.3, ww * 0.6]
       }
-      const kh = Math.min(H * 0.32, ww * 5.2, 150)
+      const kh = keysOnly ? H : Math.min(H * 0.32, ww * 5.2, 150)
       const area = H - kh
       const ahead = session.prefs.rollSeconds * 1000 * engine.settings.tempo
       const pxPerMs = area / ahead
@@ -78,6 +81,11 @@ export function RollView({ session }: { session: Session }) {
 
       for (const n of score.notes) {
         if (n.onMs > pos + ahead) break
+        if (keysOnly) {
+          if (n.onMs > pos) break
+          if (!mine.has(n.staff) && pos < n.onMs + n.durMs && n.onMs + n.durMs > pos) sounding.add(n.pitch)
+          continue
+        }
         if (n.onMs + n.durMs < pos - 50) continue
         if (n.pitch < lo || n.pitch > hi) continue
         const isMine = mine.has(n.staff)
@@ -106,8 +114,10 @@ export function RollView({ session }: { session: Session }) {
       }
 
       // Now line
-      ctx.fillStyle = engine.waiting ? '#f5a524' : 'rgba(255,255,255,0.55)'
-      ctx.fillRect(0, area - 1, W, 2)
+      if (!keysOnly) {
+        ctx.fillStyle = engine.waiting ? '#f5a524' : 'rgba(255,255,255,0.55)'
+        ctx.fillRect(0, area - 1, W, 2)
+      }
 
       // Keys
       const keyColor = (p: number): string | null => {
@@ -119,7 +129,7 @@ export function RollView({ session }: { session: Session }) {
         return null
       }
       const expected = new Map<number, string>()
-      for (const n of step?.notes ?? []) if (!engine.results.has(n.id)) expected.set(n.pitch, COLORS[handOf(score, n.staff) ?? 'single'])
+      if (session.prefs.targets) for (const n of step?.notes ?? []) if (!engine.results.has(n.id)) expected.set(n.pitch, COLORS[handOf(score, n.staff) ?? 'single'])
 
       for (const p of whites) {
         const [x, w] = keyRect(p)
@@ -152,7 +162,7 @@ export function RollView({ session }: { session: Session }) {
     const off = session.on('frame', draw)
     draw()
     return off
-  }, [session])
+  }, [session, keysOnly])
 
-  return <canvas className="roll" ref={canvasRef} />
+  return <canvas className={`roll ${keysOnly ? 'keys-only' : ''}`} ref={canvasRef} />
 }

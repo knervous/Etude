@@ -7,6 +7,7 @@ export interface ToolkitLike {
   renderToTimemap(options?: { includeMeasures?: boolean }): Array<{
     tstamp: number
     qstamp?: number
+    tempo?: number
     on?: string[]
     measureOn?: string
   }>
@@ -133,6 +134,7 @@ export function buildScore(tk: ToolkitLike): Score {
     tieHead,
     byGlyph,
     endMs,
+    bpm: timemap.find((e) => typeof e.tempo === 'number')?.tempo ?? 120,
     beats,
     minPitch: pitches.length ? Math.min(...pitches) : 60,
     maxPitch: pitches.length ? Math.max(...pitches) : 72,

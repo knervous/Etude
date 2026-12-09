@@ -43,7 +43,10 @@ export interface Prefs {
   hands: Hands
   accompany: boolean
   layout: 'sheet' | 'strip'
-  view: 'both' | 'staff' | 'roll'
+  /** staff: notation only; keys: notation over a keyboard; both: notation over falling notes; roll: falling notes only. */
+  view: 'staff' | 'keys' | 'both' | 'roll'
+  /** Light the keys of the next notes on the keyboard (off by default: read the staff). */
+  targets: boolean
   echo: boolean
   zoom: number
   rollSeconds: number
@@ -57,7 +60,8 @@ const defaultPrefs: Prefs = {
   hands: 'both',
   accompany: true,
   layout: 'sheet',
-  view: 'both',
+  view: 'keys',
+  targets: false,
   echo: false,
   zoom: 50,
   rollSeconds: 3,
@@ -448,6 +452,14 @@ export class Session extends Emitter<Events> {
     this.loopOn = on
     this.passes = []
     this.engine?.configure({ loop: on ? this.loop : null })
+    this.rememberSettings()
+    this.emit('change', undefined)
+  }
+
+  clearLoop(): void {
+    this.loop = null
+    this.loopOn = false
+    this.engine?.configure({ loop: null })
     this.rememberSettings()
     this.emit('change', undefined)
   }

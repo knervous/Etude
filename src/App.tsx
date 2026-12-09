@@ -3,6 +3,9 @@ import type { Mode } from './practice/engine'
 import { Session, type Hands, type PieceEntry, type Prefs, type Summary } from './session'
 import { barShort } from './score/types'
 import { BarStrip } from './ui/BarStrip'
+import { LoopChip, MetronomeToggle, Segmented, SettingsPanel, TempoControl } from './ui/Controls'
+import { LibraryIcon, PauseIcon, PlayIcon, RestartIcon, SettingsIcon } from './ui/icons'
+import { Popover } from './ui/Popover'
 import { Library } from './ui/Library'
 import { RollView } from './ui/RollView'
 import { StaffView } from './ui/StaffView'
@@ -16,33 +19,6 @@ const getSession = () => {
     if (import.meta.env.DEV) (window as unknown as { etude: Session }).etude = shared
   }
   return shared
-}
-
-function Segmented<T extends string>(props: { value: T; options: Array<[T, string, string?]>; onChange: (v: T) => void; label: string }) {
-  return (
-    <div className="segmented" role="radiogroup" aria-label={props.label}>
-      {props.options.map(([v, text, title]) => (
-        <button key={v} role="radio" aria-checked={props.value === v} className={props.value === v ? 'on' : ''} title={title} onClick={() => props.onChange(v)}>
-          {text}
-        </button>
-      ))}
-    </div>
-  )
-}
-
-/** A dot that flashes on each beat (brighter on the downbeat), redrawn every frame without React. */
-function BeatLight({ session }: { session: Session }) {
-  const ref = useRef<HTMLSpanElement>(null)
-  useEffect(() => session.on('frame', () => {
-    const el = ref.current
-    const engine = session.engine
-    if (!el || !engine || !session.score) return
-    const beat = session.beatNow()
-    const live = (engine.running && !engine.waiting) || !!session.countIn
-    el.dataset.beat = live && beat ? String(beat.number) : ''
-    el.classList.toggle('down', live && beat?.number === 1)
-  }), [session])
-  return <span className="beat-light" ref={ref} data-beat="" aria-hidden />
 }
 
 function CountIn({ session }: { session: Session }) {
@@ -152,10 +128,10 @@ export default function App() {
   const accuracy = engine?.accuracy() ?? null
   const midi = session.input
   const midiText = {
-    unsupported: 'No Web MIDI in this browser (use Chrome or Edge)',
-    asking: 'Asking for MIDI access…',
-    denied: 'MIDI access blocked',
-    'no-device': 'No MIDI keyboard found',
+    unsupported: 'Computer keys',
+    asking: 'MIDI…',
+    denied: 'Computer keys',
+    'no-device': 'Computer keys',
     ready: midi.devices.join(', '),
   }[midi.status]
   const label = (i: number) => barShort(score?.measures[i], String(i + 1))
@@ -164,17 +140,17 @@ export default function App() {
     <div className="app">
       <header className="toolbar">
         <button className="library-button" onClick={() => setLibraryOpen(true)} title="Library (/)">
-          <span className="lib-icon">♪</span>
+          <span className="lib-icon"><LibraryIcon /></span>
           <span className="piece">
             <strong>{piece?.title ?? (session.loading ? 'Loading…' : 'Choose a piece')}</strong>
             {piece && <small>{piece.composer}{piece.collection ? ` · ${piece.collection}` : ''}</small>}
           </span>
         </button>
 
-        <div className="group">
-          <button className="icon" onClick={() => session.restart()} title="Back to start (Enter)" aria-label="Back to start">⏮</button>
+        <div className="transport">
+          <button className="icon-button" onClick={() => session.restart()} title="Back to start (Enter)" aria-label="Back to start"><RestartIcon /></button>
           <button className="play" onClick={() => session.toggle()} title="Play / pause (Space)" aria-label={engine?.running ? 'Pause' : 'Play'}>
-            {engine?.running ? '❚❚' : '▶'}
+            {engine?.running || session.countIn ? <PauseIcon /> : <PlayIcon />}
           </button>
         </div>
 
@@ -189,74 +165,38 @@ export default function App() {
           ]}
         />
 
-        {score && score.parts.length > 1 && (
-          <label className="field" title="The part you play; the others accompany you">
-            <select aria-label="Part I play" value={session.partIndex} onChange={(e) => session.setPart(Number(e.target.value))}>
+        <div className="who">
+          {score && score.parts.length > 1 && (
+            <select className="part-select" aria-label="Part I play" title="The part you play; the others accompany you" value={session.partIndex} onChange={(e) => session.setPart(Number(e.target.value))}>
               {score.parts.map((p) => (
-                <option key={p.index} value={p.index}>I play: {p.name}</option>
+                <option key={p.index} value={p.index}>{p.name}</option>
               ))}
             </select>
-          </label>
-        )}
-        {twoHands && (
-          <Segmented<Hands>
-            label="Hands"
-            value={prefs.hands}
-            onChange={(hands) => set({ hands })}
-            options={[['both', 'Both', '1'], ['right', 'Right', '2'], ['left', 'Left', '3']]}
-          />
-        )}
-        <label className="check" title="Sound the parts and hands you are not playing">
-          <input type="checkbox" checked={prefs.accompany} onChange={(e) => set({ accompany: e.target.checked })} /> Others
-        </label>
-
-        <label className="field tempo" title="Tempo (↑ ↓)">
-          <span aria-hidden>♩</span>
-          <input type="range" min={20} max={150} step={5} value={Math.round(prefs.tempo * 100)} onChange={(e) => set({ tempo: Number(e.target.value) / 100 })} />
-          <output>{Math.round(prefs.tempo * 100)}%</output>
-        </label>
-
-        <button className={`toggle ${prefs.metronome ? 'on' : ''}`} onClick={() => set({ metronome: !prefs.metronome })} title="Metronome (M)" aria-pressed={prefs.metronome}>
-          <BeatLight session={session} /> Click
-        </button>
-
-        <div className="group loop" title="Loop bars ([ and ] set the ends at the cursor, \ toggles)">
-          <button className={session.loopOn ? 'on' : ''} onClick={() => session.toggleLoop()}>⟲ Loop</button>
-          {session.loop && (
-            <>
-              <input type="number" min={1} max={score?.measures.length} value={session.loop.from + 1} aria-label="Loop from bar"
-                onChange={(e) => session.setLoop(Number(e.target.value) - 1, session.loop!.to, session.loopOn)} />
-              <span>–</span>
-              <input type="number" min={1} max={score?.measures.length} value={session.loop.to + 1} aria-label="Loop to bar"
-                onChange={(e) => session.setLoop(session.loop!.from, Number(e.target.value) - 1, session.loopOn)} />
-            </>
+          )}
+          {twoHands && (
+            <Segmented<Hands>
+              label="Hands"
+              value={prefs.hands}
+              onChange={(hands) => set({ hands })}
+              options={[['both', 'Both', 'Both hands (1)'], ['right', 'Right', 'Right hand (2)'], ['left', 'Left', 'Left hand (3)']]}
+            />
           )}
         </div>
 
         <div className="spacer" />
 
-        <Segmented<Prefs['view']>
-          label="View"
-          value={prefs.view}
-          onChange={(view) => set({ view })}
-          options={[['staff', 'Staff'], ['both', 'Both'], ['roll', 'Roll']]}
-        />
-        {prefs.view !== 'roll' && (
-          <>
-            <Segmented<Prefs['layout']>
-              label="Layout"
-              value={prefs.layout}
-              onChange={(layout) => set({ layout })}
-              options={[['sheet', 'Page', 'Systems wrap like printed music'], ['strip', 'Strip', 'One long line that scrolls past']]}
-            />
-          </>
-        )}
+        <TempoControl session={session} />
+        <MetronomeToggle session={session} />
+        <LoopChip session={session} />
+        <Popover label="Settings" button={<SettingsIcon />} className="settings-popover">
+          <SettingsPanel session={session} />
+        </Popover>
       </header>
 
       <BarStrip session={session} />
       <main className={`stage view-${prefs.view}`}>
         {prefs.view !== 'roll' && <StaffView session={session} />}
-        {prefs.view !== 'staff' && <RollView session={session} />}
+        {prefs.view !== 'staff' && <RollView session={session} keysOnly={prefs.view === 'keys'} />}
         <CountIn session={session} />
         {!session.audioReady && (
           <button className="audio-prompt" onClick={() => void session.enableAudio()}>
@@ -276,31 +216,22 @@ export default function App() {
       </main>
 
       <footer className="statusbar">
-        <span className="bar">Bar {label(measure)} / {score?.measures.length ?? 0}</span>
-        {engine?.waiting && <span className="waiting">waiting for you</span>}
+        <span className="bar">Bar {label(measure)} <small>/ {score?.measures.length ?? 0}</small></span>
+        {engine?.waiting && <span className="waiting">Waiting for you</span>}
         {stats && prefs.mode !== 'listen' && (
           <span className="stats">
-            <b className="good">✓ {stats.good}</b>
-            <b className="close">~ {stats.early + stats.late + stats.retry}</b>
-            <b className="missed">✗ {stats.missed}</b>
-            <b className="wrong">wrong {stats.wrong}</b>
+            <b className="good" title="On time">✓ {stats.good}</b>
+            <b className="close" title="Early, late or second try">~ {stats.early + stats.late + stats.retry}</b>
+            <b className="missed" title="Missed">✗ {stats.missed}</b>
+            <b className="wrong" title="Wrong keys">wrong {stats.wrong}</b>
             {accuracy !== null && <b>{accuracy}%</b>}
           </span>
         )}
-        {session.passes.length > 0 && <span className="passes">passes: {session.passes.join(' · ')}%</span>}
+        {session.passes.length > 0 && <span className="passes">Passes {session.passes.slice(-6).join(' · ')}%</span>}
         <span className="spacer" />
-        {prefs.view !== 'roll' && (
-          <span className="zoom" title="Notation size">
-            <button onClick={() => set({ zoom: Math.max(25, prefs.zoom - 5) })} aria-label="Smaller notation">A−</button>
-            <button onClick={() => set({ zoom: Math.min(90, prefs.zoom + 5) })} aria-label="Larger notation">A+</button>
-          </span>
-        )}
-        <span className={`midi ${midi.status}`} title="Computer keys A–; play C to E (W, E, T, Y, U, O, P are black keys); Z/X change octave">
-          <i /> {midiText} · keys: octave {midi.octave}
+        <span className={`midi ${midi.status}`} title="MIDI keyboard. Without one, computer keys A–; play C to E and Z/X change octave.">
+          <i /> {midiText}
         </span>
-        <label className="check" title="Also sound your MIDI keyboard through the app (off if your piano makes its own sound)">
-          <input type="checkbox" checked={prefs.echo} onChange={(e) => set({ echo: e.target.checked })} /> Hear my keyboard
-        </label>
         {piece && (
           <a className="credit" href={piece.sourceUrl} target="_blank" rel="noreferrer" title={piece.credit ?? ''}>
             {piece.source} · {piece.licence}
