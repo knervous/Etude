@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { barShort } from '../score/types'
 import type { Prefs, Session } from '../session'
 import { CloseIcon, LoopIcon, MetronomeIcon } from './icons'
+import { Popover } from './Popover'
 
 export function Segmented<T extends string>(props: {
   value: T
@@ -75,22 +76,67 @@ export function MetronomeToggle({ session }: { session: Session }) {
   )
 }
 
-/** Loop on/off with its range; × clears it. Drag across the bar strip to set a range. */
+/** Remembered weak bars, each widened by a bar either side, overlapping ranges merged. */
+function weakSpots(session: Session): Array<{ from: number; to: number; score: number }> {
+  const { piece, score } = session
+  if (!piece || !score) return []
+  const bars = session.progress.get(piece.id)?.bars ?? {}
+  const last = score.measures.length - 1
+  const spots: Array<{ from: number; to: number; score: number }> = []
+  for (const m of session.progress.weakestBars(piece.id, 6)) {
+    if (m > last) continue
+    const from = Math.max(0, m - 1)
+    const to = Math.min(last, m + 1)
+    const prev = spots[spots.length - 1]
+    const s = Math.round(bars[m]?.score ?? 0)
+    if (prev && from <= prev.to + 1) {
+      prev.to = Math.max(prev.to, to)
+      prev.score = Math.min(prev.score, s)
+    } else spots.push({ from, to, score: s })
+  }
+  return spots.sort((a, b) => a.score - b.score).slice(0, 4)
+}
+
+/** Loop on/off with its range; × clears it. Without a loop it offers ranges to loop. */
 export function LoopChip({ session }: { session: Session }) {
-  const { loop, loopOn, score } = session
-  if (!loop || !score) {
+  const { loop, loopOn, score, engine } = session
+  if (!score) return null
+  const name = (from: number, to: number) => {
+    const a = barShort(score.measures[from])
+    const b = barShort(score.measures[to])
+    return a === b ? `Bar ${a}` : `Bars ${a}–${b}`
+  }
+  if (!loop) {
+    const here = engine ? engine.measureAt(engine.position) : 0
+    const end = Math.min(here + 3, score.measures.length - 1)
+    const spots = weakSpots(session)
     return (
-      <button className="chip" onClick={() => session.toggleLoop()} title="Loop 4 bars from here (\). Or drag across the bar strip.">
-        <LoopIcon /> Loop
-      </button>
+      <Popover label="Loop" buttonClass="chip" button={<><LoopIcon /> Loop</>} className="loop-popover">
+        <div className="menu">
+          <button onClick={() => session.setLoop(here, end)}>
+            <span>{name(here, end)}</span>
+            <small>4 bars from the cursor</small>
+          </button>
+          {spots.length > 0 && <h4>Weak spots</h4>}
+          {spots.map((s) => (
+            <button key={s.from} onClick={() => session.setLoop(s.from, s.to)}>
+              <span>{name(s.from, s.to)}</span>
+              <small className={s.score < 70 ? 'bad' : 'close'}>{s.score}%</small>
+            </button>
+          ))}
+          <Switch checked={session.prefs.coach} onChange={(coach) => session.setPrefs({ coach })} hint="+5% after each clean pass, up to full tempo.">
+            Speed up as I get it
+          </Switch>
+          <p className="muted small">Or drag across the bar strip. [ and ] set the ends at the cursor; \ toggles.</p>
+        </div>
+      </Popover>
     )
   }
-  const from = barShort(score.measures[loop.from])
-  const to = barShort(score.measures[loop.to])
   return (
     <span className={`chip loop-chip ${loopOn ? 'on' : ''}`}>
       <button onClick={() => session.toggleLoop()} title={loopOn ? 'Stop looping (\\)' : 'Loop these bars (\\)'} aria-pressed={loopOn}>
-        <LoopIcon /> {from === to ? `Bar ${from}` : `Bars ${from}–${to}`}
+        <LoopIcon /> {name(loop.from, loop.to)}
+        {loopOn && session.prefs.coach && session.prefs.mode !== 'listen' && <i className="coach-dot" title="Speeds up after clean passes" />}
       </button>
       <button className="x" onClick={() => session.clearLoop()} title="Clear the loop" aria-label="Clear the loop">
         <CloseIcon />
@@ -142,14 +188,29 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
             <input type="range" min={25} max={90} step={5} value={prefs.zoom} aria-label="Notation size" onChange={(e) => set({ zoom: Number(e.target.value) })} />
           </div>
         )}
-        <Switch checked={prefs.hints} onChange={(hints) => set({ hints })} hint="Wait mode: after 3 s or a wrong note, name the note and light its key. Hinted notes count half.">
-          Help when I'm stuck
-        </Switch>
         {prefs.view !== 'staff' && (
           <Switch checked={prefs.targets} onChange={(targets) => set({ targets })} hint="Off trains reading: the keys only show what you press.">
             Light up the next keys
           </Switch>
         )}
+      </section>
+      <section>
+        <h4>Practice</h4>
+        <div className="row">
+          <span className="label" title="Covers the music as you play it, so your eyes stay ahead of your hands (R)">Read ahead</span>
+          <Segmented<Prefs['readAhead']>
+            label="Read ahead"
+            value={prefs.readAhead}
+            onChange={(readAhead) => set({ readAhead })}
+            options={[['off', 'Off'], ['1', '1 beat'], ['2', '2 beats'], ['bar', 'Bar']]}
+          />
+        </div>
+        <Switch checked={prefs.hints} onChange={(hints) => set({ hints })} hint="Wait mode: after 3 s or a wrong note, name the note and light its key. Hinted notes count half.">
+          Help when I'm stuck
+        </Switch>
+        <Switch checked={prefs.coach} onChange={(coach) => set({ coach })} hint="Loops: +5% after each clean pass up to full tempo, −5% after two rough ones.">
+          Speed up as I get it
+        </Switch>
       </section>
       <section>
         <h4>Sound</h4>

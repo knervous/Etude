@@ -56,6 +56,10 @@ export interface Prefs {
   hints: boolean
   /** Measured delay between hearing a note and the key press arriving, in ms. */
   latency: number
+  /** Read-ahead drill: cover the music up to the next beat, two beats or the end of the bar. */
+  readAhead: 'off' | '1' | '2' | 'bar'
+  /** Loops: speed up 5% after each clean pass (up to full tempo), ease off after two rough ones. */
+  coach: boolean
 }
 
 const defaultPrefs: Prefs = {
@@ -73,6 +77,8 @@ const defaultPrefs: Prefs = {
   countIn: true,
   hints: true,
   latency: 0,
+  readAhead: 'off',
+  coach: true,
 }
 
 type Events = {
@@ -349,8 +355,9 @@ export class Session extends Emitter<Events> {
           pass: (stats) => {
             this.lastPass = stats
             this.recordPass(stats)
-            const acc = this.engine?.accuracy()
-            if (acc !== null && acc !== undefined) this.passes = [...this.passes, acc].slice(-8)
+            const acc = this.engine?.accuracy() ?? null
+            if (acc !== null) this.passes = [...this.passes, acc].slice(-8)
+            this.coachNote = this.coachAfterPass(stats, acc)
             this.emit('change', undefined)
           },
         },
@@ -374,6 +381,34 @@ export class Session extends Emitter<Events> {
     if (!this.synth || !this.score) return
     for (const p of this.score.parts) this.synth.program(channelForPart(p.index), p.program)
     this.synth.program(ECHO_CHANNEL, 0)
+  }
+
+  /** What the loop coach did after the last pass, for the toast. */
+  coachNote: string | null = null
+  private roughPasses = 0
+
+  /** Loop coach: +5% after a clean pass (no wrong or missed notes, 95%+), up to full tempo; -5% after two passes under 70%. */
+  private coachAfterPass(stats: Stats, accuracy: number | null): string | null {
+    if (!this.prefs.coach || this.prefs.mode === 'listen' || accuracy === null) return null
+    const pct = (t: number) => `${Math.round(t * 100)}%`
+    const tempo = this.prefs.tempo
+    if (stats.wrong === 0 && stats.missed === 0 && accuracy >= 95) {
+      this.roughPasses = 0
+      if (tempo >= 1 - 1e-6) return 'Clean pass at full tempo'
+      const next = Math.min(1, Math.round((tempo + 0.05) * 100) / 100)
+      this.setPrefs({ tempo: next })
+      return `Clean pass: tempo ${pct(tempo)} → ${pct(next)}`
+    }
+    if (accuracy < 70) {
+      this.roughPasses++
+      if (this.roughPasses >= 2 && tempo > 0.3 + 1e-6) {
+        this.roughPasses = 0
+        const next = Math.max(0.3, Math.round((tempo - 0.05) * 100) / 100)
+        this.setPrefs({ tempo: next })
+        return `Two rough passes: easing to ${pct(next)}`
+      }
+    } else this.roughPasses = 0
+    return null
   }
 
   /** While set, key presses go here instead of to the practice engine (the timing check uses it). */
@@ -472,6 +507,8 @@ export class Session extends Emitter<Events> {
     this.loop = { from: a, to: b }
     this.loopOn = on
     this.passes = []
+    this.coachNote = null
+    this.roughPasses = 0
     this.engine?.configure({ loop: on ? this.loop : null })
     this.rememberSettings()
     this.emit('change', undefined)

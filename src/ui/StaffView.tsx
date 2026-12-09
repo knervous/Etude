@@ -7,9 +7,20 @@ import { glyphOf, type ScoreNote } from '../score/types'
 interface Stop {
   onMs: number
   x: number
+  /** Notehead width there, for margins that follow the notation size. */
+  head: number
   top: number
   height: number
   system: number
+}
+
+interface SystemBox {
+  index: number
+  top: number
+  height: number
+  /** Left edge of the music (first note), after clef, key and time signature. */
+  musicLeft: number
+  right: number
 }
 
 const RESULT_CLASSES = ['res-good', 'res-early', 'res-late', 'res-retry', 'res-hinted', 'res-missed']
@@ -21,6 +32,7 @@ export function StaffView({ session }: { session: Session }) {
   const cursorRef = useRef<HTMLDivElement>(null)
   const marksRef = useRef<HTMLDivElement>(null)
   const hintRef = useRef<HTMLDivElement>(null)
+  const masksRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const scroll = scrollRef.current!
@@ -28,6 +40,7 @@ export function StaffView({ session }: { session: Session }) {
     const cursor = cursorRef.current!
     const marks = marksRef.current!
     const hintEl = hintRef.current!
+    const [maskA, maskB] = [...masksRef.current!.children] as HTMLDivElement[]
     let prefer: KeyPreference = 'neutral'
     let hintKey = ''
     let markTimer = 0
@@ -35,6 +48,9 @@ export function StaffView({ session }: { session: Session }) {
     const els = new Map<string, Element>()
     const shown = new Map<string, string>()
     let stops: Stop[] = []
+    let systemBoxes: SystemBox[] = []
+    /** Left edge (the barline before it) of each engraved bar, by SVG id. */
+    const barLeft = new Map<string, number>()
     let currentIds: string[] = []
     let lastSystem = -1
     let lastPosition = -1
@@ -76,6 +92,7 @@ export function StaffView({ session }: { session: Session }) {
       els.clear()
       shown.clear()
       stops = []
+      systemBoxes = []
       if (!score) {
         content.innerHTML = ''
         return
@@ -89,29 +106,37 @@ export function StaffView({ session }: { session: Session }) {
       const keyGlyph = content.querySelector('g.keySig use')?.getAttribute('xlink:href') ?? ''
       prefer = keyGlyph.includes('E262') ? 'sharps' : keyGlyph.includes('E260') ? 'flats' : 'neutral'
       const base = content.getBoundingClientRect()
-      const systems = new Map<Element, { index: number; top: number; height: number }>()
+      const systems = new Map<Element, SystemBox>()
       for (const onset of score.onsets) {
         let x = Infinity
-        let sys: { index: number; top: number; height: number } | undefined
+        let headW = 10
+        let sys: SystemBox | undefined
         for (const id of onset.ids) {
           const el = els.get(glyphOf(id))
           if (!el) continue
           const head = el.querySelector('.notehead') ?? el
           const r = head.getBoundingClientRect()
           x = Math.min(x, r.left + r.width / 2 - base.left)
+          headW = r.width
           if (!sys) {
             const s = el.closest('g.system')
             if (s) {
               if (!systems.has(s)) {
                 const sr = s.getBoundingClientRect()
-                systems.set(s, { index: systems.size, top: sr.top - base.top, height: sr.height })
+                systems.set(s, { index: systems.size, top: sr.top - base.top, height: sr.height, musicLeft: Infinity, right: sr.right - base.left })
               }
               sys = systems.get(s)
             }
           }
         }
-        if (x !== Infinity && sys) stops.push({ onMs: onset.onMs, x, top: sys.top, height: sys.height, system: sys.index })
+        if (x !== Infinity && sys) {
+          stops.push({ onMs: onset.onMs, x, head: headW, top: sys.top, height: sys.height, system: sys.index })
+          sys.musicLeft = Math.min(sys.musicLeft, x - 14)
+        }
       }
+      systemBoxes = [...systems.values()]
+      barLeft.clear()
+      content.querySelectorAll('g.measure').forEach((m) => barLeft.set(m.id, m.getBoundingClientRect().left - base.left))
       const engine = session.engine
       if (engine) {
         const byId = new Map(score.notes.map((n) => [n.id, n]))
@@ -129,25 +154,83 @@ export function StaffView({ session }: { session: Session }) {
       frame()
     }
 
-    const frame = () => {
-      const engine = session.engine
-      if (!engine || !stops.length) {
-        cursor.style.display = 'none'
-        return
-      }
-      const p = engine.position
+    /** The stop at or before score time t, and the cursor x there (interpolated towards the next stop). */
+    const locate = (t: number): { a: Stop; x: number } => {
       let lo = 0
       let hi = stops.length - 1
       while (lo < hi) {
         const mid = (lo + hi + 1) >> 1
-        if (stops[mid].onMs <= p + 0.5) lo = mid
+        if (stops[mid].onMs <= t + 0.5) lo = mid
         else hi = mid - 1
       }
       const a = stops[lo]
       const b = stops[lo + 1]
-      let x = a.x
       // A repeat can jump back within a system: never sweep the cursor backwards.
-      if (b && b.system === a.system && b.x > a.x && p > a.onMs) x = a.x + (b.x - a.x) * Math.min(1, (p - a.onMs) / (b.onMs - a.onMs))
+      if (b && b.system === a.system && b.x > a.x && t > a.onMs) return { a, x: a.x + (b.x - a.x) * Math.min(1, (t - a.onMs) / (b.onMs - a.onMs)) }
+      return { a, x: a.x }
+    }
+
+    // Read-ahead drill: a card covers the music from the start of the line up to the next beat (or beats,
+    // or the end of the bar), so the eyes have to be ahead of the hands.
+    const drawMask = (p: number) => {
+      const engine = session.engine!
+      const score = session.score!
+      const setting = session.prefs.readAhead
+      const live = setting !== 'off' && engine.settings.mode !== 'listen' && (engine.running || !!session.countIn)
+      if (!live) {
+        maskA.style.display = maskB.style.display = 'none'
+        return
+      }
+      let end: number
+      let edge: number | undefined
+      if (setting === 'bar') {
+        const nextBar = score.measures[engine.measureAt(p) + 1]
+        end = nextBar?.startMs ?? score.endMs
+        edge = nextBar && barLeft.get(glyphOf(nextBar.id))
+      } else {
+        const beats = score.beats
+        let i = beats.length - 1
+        while (i > 0 && beats[i].ms > p + 1) i--
+        end = beats[i + Number(setting)]?.ms ?? score.endMs
+      }
+      // Cover every note that starts before `end`: up to just left of the first note at or after it.
+      const from = locate(p).a
+      let k = stops.length
+      for (let i = stops.indexOf(from); i < stops.length; i++) if (stops[i].onMs >= end - 0.5) { k = i; break }
+      const next = stops[k]
+      const cover = (el: HTMLDivElement, box: SystemBox | undefined, right: number) => {
+        if (!box || right <= box.musicLeft) {
+          el.style.display = 'none'
+          return
+        }
+        el.style.display = 'block'
+        el.style.left = `${box.musicLeft}px`
+        el.style.top = `${box.top - 4}px`
+        el.style.height = `${box.height + 8}px`
+        el.style.width = `${Math.min(right, box.right + 6) - box.musicLeft}px`
+      }
+      // Stop at the barline when hiding whole bars, otherwise just left of the next note (and any accidental).
+      const right = next ? (edge !== undefined && edge < next.x ? edge + 1 : next.x - next.head * 1.4) : Infinity
+      if (next && next.system === from.system) {
+        cover(maskA, systemBoxes[from.system], right)
+        maskB.style.display = 'none'
+      } else {
+        cover(maskA, systemBoxes[from.system], Infinity)
+        if (next) cover(maskB, systemBoxes[next.system], right)
+        else cover(maskB, systemBoxes[stops[stops.length - 1].system], Infinity)
+      }
+    }
+
+    const frame = () => {
+      const engine = session.engine
+      if (!engine || !stops.length) {
+        cursor.style.display = 'none'
+        maskA.style.display = maskB.style.display = 'none'
+        return
+      }
+      const p = engine.position
+      const { a, x } = locate(p)
+      drawMask(p)
       cursor.style.display = 'block'
       cursor.style.transform = `translate(${x - 9}px, ${a.top - 6}px)`
       cursor.style.height = `${a.height + 12}px`
@@ -272,6 +355,10 @@ export function StaffView({ session }: { session: Session }) {
   return (
     <div className="staff" ref={scrollRef}>
       <div className="staff-content" ref={contentRef} />
+      <div className="read-masks" ref={masksRef} aria-hidden>
+        <div className="read-mask" />
+        <div className="read-mask" />
+      </div>
       <div className="staff-cursor" ref={cursorRef} />
       <div className="staff-marks" ref={marksRef} aria-live="polite" />
       <div className="cursor-hint" ref={hintRef} role="status" />

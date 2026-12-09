@@ -127,7 +127,9 @@ button.link { border: none; background: none; color: var(--accent); padding: 0; 
 .staff-marks .ghost-acc { color: rgba(220, 38, 38, 0.9); line-height: 1; font-family: 'Bravura Text', 'Segoe UI Symbol', serif; animation: ghost 2.6s ease-out forwards; }
 .staff-marks .miss-label { transform: translateX(-50%); white-space: nowrap; background: #b91c1c; color: white; font: 600 12px/1 Inter, system-ui, sans-serif; padding: 5px 8px; border-radius: 7px; box-shadow: 0 4px 14px rgba(0,0,0,.25); animation: ghost 2.6s ease-out forwards; }
 @keyframes ghost { 0% { opacity: 0; } 6% { opacity: 1; } 75% { opacity: 1; } 100% { opacity: 0; } }
-.cursor-hint { position: absolute; left: 0; top: 0; display: none; pointer-events: none; background: #f59e0b; color: #1b1f27; font: 700 13px/1 Inter, system-ui, sans-serif; padding: 6px 9px; border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,.25); white-space: nowrap; animation: pop 160ms ease-out; }
+.read-masks { position: absolute; left: 0; top: 0; pointer-events: none; }
+.read-mask { position: absolute; display: none; border-radius: 6px 14px 14px 6px; background: linear-gradient(90deg, #ece8dc 0%, #ece8dc calc(100% - 18px), rgba(236, 232, 220, 0.85) 100%); box-shadow: 4px 0 12px rgba(27, 31, 39, 0.12); border-right: 2px solid rgba(91, 141, 239, 0.5); }
+.cursor-hint { z-index: 2; position: absolute; left: 0; top: 0; display: none; pointer-events: none; background: #f59e0b; color: #1b1f27; font: 700 13px/1 Inter, system-ui, sans-serif; padding: 6px 9px; border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,.25); white-space: nowrap; animation: pop 160ms ease-out; }
 @keyframes pop { from { opacity: 0; } to { opacity: 1; } }
 .staff-cursor.waiting { background: rgba(245, 165, 36, 0.16); border-color: rgba(245, 165, 36, 0.8); }
 
@@ -139,6 +141,11 @@ button.link { border: none; background: none; color: var(--accent); padding: 0; 
 .view-keys .banner { bottom: calc(clamp(70px, 12vh, 110px) + 16px); }
 .banner.error { border-color: var(--bad); color: #fecaca; top: 12px; bottom: auto; pointer-events: auto; white-space: normal; max-width: 80%; }
 .banner.done { border-color: var(--good); }
+.banner.toast { display: flex; gap: 12px; align-items: baseline; animation: toast 3.2s ease-out forwards; }
+.banner.toast .trail { color: var(--muted); font-variant-numeric: tabular-nums; }
+.banner.toast .coach { color: var(--close); font-weight: 600; }
+.banner.toast.clean .coach { color: var(--good); }
+@keyframes toast { 0% { opacity: 0; transform: translate(-50%, 8px); } 8% { opacity: 1; transform: translate(-50%, 0); } 80% { opacity: 1; } 100% { opacity: 0; } }
 
 /* Status bar */
 .statusbar { display: flex; align-items: center; gap: 14px; padding: 6px 12px; background: var(--panel); border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; }
@@ -235,3 +242,15 @@ button.link { border: none; background: none; color: var(--accent); padding: 0; 
 .small-button { padding: 4px 10px; font-size: 13px; }
 .calibration footer button.primary { background: var(--accent); border-color: var(--accent); color: white; font-weight: 600; }
 .settings .value { color: var(--text); font-weight: 600; }
+
+/* Loop menu */
+.loop-popover { width: 270px; }
+.menu { display: flex; flex-direction: column; gap: 4px; padding: 10px; }
+.menu h4 { margin: 8px 6px 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
+.menu > button { display: flex; justify-content: space-between; align-items: center; gap: 10px; border: none; background: transparent; border-radius: 8px; padding: 8px 10px; text-align: left; }
+.menu > button:hover { background: var(--panel-2); }
+.menu > button small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.menu > button small.bad { color: var(--bad); } .menu > button small.close { color: var(--close); }
+.menu .switch { padding: 8px 6px 2px; border-top: 1px solid var(--line); margin-top: 4px; }
+.menu p { margin: 4px 6px 2px; }
+.coach-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--good); display: inline-block; }

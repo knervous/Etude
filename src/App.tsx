@@ -111,6 +111,11 @@ export default function App() {
           case '\\': session.toggleLoop(); return true
           case '/': setLibraryOpen(true); return true
           case 'm': case 'M': session.setPrefs({ metronome: !session.prefs.metronome }); return true
+          case 'r': case 'R': {
+            const order: Prefs['readAhead'][] = ['off', '1', '2', 'bar']
+            session.setPrefs({ readAhead: order[(order.indexOf(p.readAhead) + 1) % order.length] })
+            return true
+          }
         }
         return false
       })()
@@ -214,9 +219,10 @@ export default function App() {
           <div className="banner hint">{MODE_HINT[prefs.mode]}</div>
         )}
         {session.summary?.loop && session.lastPass && engine?.running && (
-          <div className="banner done" key={session.passes.length}>
-            Pass {session.passes.length}: {session.passes[session.passes.length - 1] ?? '–'}%
-            {session.passes.length > 1 && ` (${session.passes.slice(-4).join(' → ')})`}
+          <div className={`banner done toast ${session.coachNote?.startsWith('Clean') ? 'clean' : ''}`} key={session.passes.length}>
+            <b>Pass {session.passes.length}: {session.passes[session.passes.length - 1] ?? '–'}%</b>
+            {session.passes.length > 1 && <span className="trail">{session.passes.slice(-4).join(' → ')}</span>}
+            {session.coachNote && <span className="coach">{session.coachNote}</span>}
           </div>
         )}
       </main>
