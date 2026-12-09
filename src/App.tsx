@@ -68,6 +68,8 @@ export default function App() {
       .then((data: { pieces: PieceEntry[] }) => {
         setPieces(data.pieces)
         const last = localStorage.getItem('etude.lastPiece')
+        // First visit: open the library so the home screen and the catalogue are the first thing seen.
+        if (!last) setLibraryOpen(true)
         const start = data.pieces.find((p) => p.id === last) ?? data.pieces.find((p) => p.id === 'opentiles/ode-to-joy') ?? data.pieces[0]
         if (start && !session.piece) void session.load(start)
       })
@@ -255,11 +257,13 @@ export default function App() {
       {shownSummary && <SummaryPanel session={session} data={shownSummary} onClose={() => setShownSummary(null)} />}
       {libraryOpen && (
         <Library
+          session={session}
           pieces={pieces}
           currentId={piece?.id}
           onClose={() => setLibraryOpen(false)}
-          onPick={(p) => {
+          onPick={(p, options) => {
             setLibraryOpen(false)
+            if (options?.mode) session.setPrefs({ mode: options.mode })
             void session.load(p)
           }}
         />
