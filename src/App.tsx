@@ -1,10 +1,11 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import type { Mode } from './practice/engine'
-import { Session, type Hands, type PieceEntry, type Prefs } from './session'
+import { Session, type Hands, type PieceEntry, type Prefs, type Summary } from './session'
 import { BarStrip } from './ui/BarStrip'
 import { Library } from './ui/Library'
 import { RollView } from './ui/RollView'
 import { StaffView } from './ui/StaffView'
+import { SummaryPanel } from './ui/Summary'
 
 let shared: Session | null = null
 const getSession = () => {
@@ -67,6 +68,11 @@ export default function App() {
   const [pieces, setPieces] = useState<PieceEntry[]>([])
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [indexError, setIndexError] = useState<string | null>(null)
+  const [shownSummary, setShownSummary] = useState<Summary | null>(null)
+  // Open the results panel when a full run-through finishes (loop passes get a toast instead).
+  useEffect(() => session.on('summary', (s) => {
+    if (!s.loop) setShownSummary(s)
+  }), [session])
 
   useEffect(() => session.on('change', refresh), [session])
   useEffect(() => {
@@ -95,7 +101,7 @@ export default function App() {
   useEffect(() => {
     const typing = (e: KeyboardEvent) => e.target instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && (e.target as HTMLInputElement).type !== 'range'
     const down = (e: KeyboardEvent) => {
-      if (libraryOpen || typing(e)) return
+      if (libraryOpen || shownSummary || typing(e)) return
       if (session.input.handleKey(e, true)) {
         e.preventDefault()
         return
@@ -136,7 +142,7 @@ export default function App() {
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
     }
-  }, [session, libraryOpen])
+  }, [session, libraryOpen, shownSummary])
 
   const part = score?.parts[session.partIndex]
   const twoHands = part?.staves.length === 2
@@ -260,10 +266,10 @@ export default function App() {
         {engine && !engine.running && !session.finishedStats && !session.loading && (
           <div className="banner hint">{MODE_HINT[prefs.mode]}</div>
         )}
-        {session.finishedStats && (
-          <div className="banner done">
-            Finished · {accuracy ?? '–'}% · {session.finishedStats.good} good · {session.finishedStats.early + session.finishedStats.late + session.finishedStats.retry} close ·{' '}
-            {session.finishedStats.missed} missed · {session.finishedStats.wrong} wrong. Press Enter to go again.
+        {session.summary?.loop && session.lastPass && engine?.running && (
+          <div className="banner done" key={session.passes.length}>
+            Pass {session.passes.length}: {session.passes[session.passes.length - 1] ?? '–'}%
+            {session.passes.length > 1 && ` (${session.passes.slice(-4).join(' → ')})`}
           </div>
         )}
       </main>
@@ -301,6 +307,7 @@ export default function App() {
         )}
       </footer>
 
+      {shownSummary && <SummaryPanel session={session} data={shownSummary} onClose={() => setShownSummary(null)} />}
       {libraryOpen && (
         <Library
           pieces={pieces}

@@ -72,6 +72,7 @@ type Events = {
   result: { note: ScoreNote; result: Result | null }
   step: Step | null
   rerender: void
+  summary: Summary
 }
 
 class Emitter<T extends Record<string, unknown>> {
@@ -217,6 +218,7 @@ export class Session extends Emitter<Events> {
       part: this.partLabel(),
       previousBest,
     }
+    this.emit('summary', this.summary)
     if (engine.settings.mode !== 'listen') {
       this.progress.record(piece.id, { mode: engine.settings.mode, tempo: engine.settings.tempo, part: this.partLabel(), accuracy, stats, loop, medianOffset }, engine.bars)
     }

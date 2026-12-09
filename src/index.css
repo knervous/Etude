@@ -129,3 +129,33 @@ button.toggle.on { color: var(--text); border-color: var(--accent); }
 .barstrip .bar .weak { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; opacity: 0.9; }
 .barstrip .bar .num { position: absolute; left: 3px; top: 1px; font-size: 10px; color: var(--muted); pointer-events: none; }
 .barstrip .strip-cursor { position: absolute; left: 0; top: 2px; bottom: 2px; width: 2px; background: var(--accent); pointer-events: none; box-shadow: 0 0 6px var(--accent); }
+
+/* Results panel */
+.summary { width: min(760px, 94vw); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 24px 70px rgba(0,0,0,.55); padding: 22px 24px; display: flex; flex-direction: column; gap: 18px; }
+.summary header { display: flex; gap: 20px; align-items: center; position: relative; }
+.summary .close-x { position: absolute; right: -6px; top: -6px; }
+.summary .ring { --p: 0; flex: none; width: 112px; height: 112px; border-radius: 50%; display: grid; place-items: center;
+  background: conic-gradient(var(--accent) calc(var(--p) * 1%), #263042 0); }
+.summary .ring b { display: grid; place-items: center; width: 92px; height: 92px; border-radius: 50%; background: var(--panel); font-size: 32px; font-weight: 700; }
+.summary .ring small { font-size: 14px; color: var(--muted); }
+.summary h2 { margin: 0 0 4px; font-size: 21px; }
+.summary p { margin: 0 0 10px; color: var(--muted); }
+.summary .counts { display: flex; gap: 14px; list-style: none; padding: 0; margin: 0; font-weight: 600; }
+.summary .counts .good { color: var(--good); } .summary .counts .close { color: var(--close); }
+.summary .counts .missed, .summary .counts .wrong { color: var(--bad); }
+.summary h3 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.summary h3 small { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 6px; }
+.summary .heat .cells { display: flex; flex-wrap: wrap; gap: 4px; }
+.summary .heat button { min-width: 34px; height: 28px; border-radius: 6px; border: none; font-size: 12px; color: #0d1117; font-weight: 600; }
+.summary .heat button.good { background: var(--good); } .summary .heat button.close { background: var(--close); } .summary .heat button.bad { background: var(--bad); color: white; }
+.summary .heat button:hover { outline: 2px solid var(--text); }
+.summary footer { display: flex; gap: 8px; flex-wrap: wrap; }
+.summary footer button { border: 1px solid var(--line); background: var(--panel-2); border-radius: 9px; padding: 8px 14px; }
+.summary footer button.primary { background: var(--accent); border-color: var(--accent); color: white; font-weight: 600; }
+.timing { margin: 0; }
+.timing .bins { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 70px; padding: 0 2px; border-bottom: 1px solid var(--line); }
+.timing .bins span { flex: 1; border-radius: 3px 3px 0 0; min-height: 1px; }
+.timing .bins span.good { background: var(--good); } .timing .bins span.close { background: var(--close); }
+.timing .zero { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--text); opacity: .5; }
+.timing figcaption { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; margin-top: 4px; }
+.timing figcaption b { color: var(--text); font-weight: 500; }
