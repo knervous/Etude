@@ -18,7 +18,12 @@ export interface MeiInfo {
   notes: Map<string, MeiNoteInfo>
   parts: MeiPartInfo[]
   ties: Array<[string, string]>
-  measures: Array<{ id: string; label: string }>
+  measures: Array<{ id: string; label: string; meter: Meter }>
+}
+
+export interface Meter {
+  count: number
+  unit: number
 }
 
 const tagRe = /<(\/?)([A-Za-z][\w.-]*)((?:\s+[\w:.-]+\s*=\s*"[^"]*")*)\s*(\/?)>/g
@@ -43,7 +48,8 @@ interface GroupFrame {
 export function readMei(mei: string): MeiInfo {
   const notes = new Map<string, MeiNoteInfo>()
   const ties: Array<[string, string]> = []
-  const measures: Array<{ id: string; label: string }> = []
+  const measures: Array<{ id: string; label: string; meter: Meter }> = []
+  let meter: Meter = { count: 4, unit: 4 }
   const lyricStaves = new Set<number>()
   let staff = 0
   let layer = 0
@@ -75,6 +81,7 @@ export function readMei(mei: string): MeiInfo {
     switch (name) {
       case 'scoreDef':
         if (!scoreDefDone) inScoreDef = !selfClose
+        if (Number(a['meter.count']) > 0 && Number(a['meter.unit']) > 0) meter = { count: parseInt(a['meter.count'], 10), unit: Number(a['meter.unit']) }
         break
       case 'staffGrp':
       case 'staffDef': {
@@ -106,7 +113,10 @@ export function readMei(mei: string): MeiInfo {
         }
         break
       case 'measure':
-        if (a['xml:id']) measures.push({ id: a['xml:id'], label: a.n ?? String(measures.length + 1) })
+        if (a['xml:id']) measures.push({ id: a['xml:id'], label: a.n ?? String(measures.length + 1), meter })
+        break
+      case 'meterSig':
+        if (Number(a.count) > 0 && Number(a.unit) > 0) meter = { count: parseInt(a.count, 10), unit: Number(a.unit) }
         break
       case 'staff':
         staff = Number(a.n)

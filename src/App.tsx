@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState } from 'react'
+import { useEffect, useReducer, useRef, useState } from 'react'
 import type { Mode } from './practice/engine'
 import { Session, type Hands, type PieceEntry, type Prefs } from './session'
 import { Library } from './ui/Library'
@@ -6,7 +6,14 @@ import { RollView } from './ui/RollView'
 import { StaffView } from './ui/StaffView'
 
 let shared: Session | null = null
-const getSession = () => (shared ??= new Session())
+const getSession = () => {
+  if (!shared) {
+    shared = new Session()
+    // Handy in the console and in browser tests during development.
+    if (import.meta.env.DEV) (window as unknown as { etude: Session }).etude = shared
+  }
+  return shared
+}
 
 function Segmented<T extends string>(props: { value: T; options: Array<[T, string, string?]>; onChange: (v: T) => void; label: string }) {
   return (
@@ -18,6 +25,33 @@ function Segmented<T extends string>(props: { value: T; options: Array<[T, strin
       ))}
     </div>
   )
+}
+
+/** A dot that flashes on each beat (brighter on the downbeat), redrawn every frame without React. */
+function BeatLight({ session }: { session: Session }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  useEffect(() => session.on('frame', () => {
+    const el = ref.current
+    const engine = session.engine
+    if (!el || !engine || !session.score) return
+    const beat = session.beatNow()
+    const live = (engine.running && !engine.waiting) || !!session.countIn
+    el.dataset.beat = live && beat ? String(beat.number) : ''
+    el.classList.toggle('down', live && beat?.number === 1)
+  }), [session])
+  return <span className="beat-light" ref={ref} data-beat="" aria-hidden />
+}
+
+function CountIn({ session }: { session: Session }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => session.on('frame', () => {
+    const el = ref.current
+    if (!el) return
+    const beat = session.countIn ? session.beatNow() : null
+    el.style.display = beat ? 'grid' : 'none'
+    if (beat) el.textContent = String(beat.number)
+  }), [session])
+  return <div className="count-in" ref={ref} aria-live="polite" />
 }
 
 const MODE_HINT: Record<Mode, string> = {
@@ -86,6 +120,7 @@ export default function App() {
           }
           case '\\': session.toggleLoop(); return true
           case '/': setLibraryOpen(true); return true
+          case 'm': case 'M': session.setPrefs({ metronome: !session.prefs.metronome }); return true
         }
         return false
       })()
@@ -173,6 +208,10 @@ export default function App() {
           <output>{Math.round(prefs.tempo * 100)}%</output>
         </label>
 
+        <button className={`toggle ${prefs.metronome ? 'on' : ''}`} onClick={() => set({ metronome: !prefs.metronome })} title="Metronome (M)" aria-pressed={prefs.metronome}>
+          <BeatLight session={session} /> Click
+        </button>
+
         <div className="group loop" title="Loop bars ([ and ] set the ends at the cursor, \ toggles)">
           <button className={session.loopOn ? 'on' : ''} onClick={() => session.toggleLoop()}>⟲ Loop</button>
           {session.loop && (
@@ -209,6 +248,7 @@ export default function App() {
       <main className={`stage view-${prefs.view}`}>
         {prefs.view !== 'roll' && <StaffView session={session} />}
         {prefs.view !== 'staff' && <RollView session={session} />}
+        <CountIn session={session} />
         {!session.audioReady && (
           <button className="audio-prompt" onClick={() => void session.enableAudio()}>
             🔈 Click to turn on sound

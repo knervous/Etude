@@ -27,6 +27,18 @@ export interface Measure {
   index: number
   label: string
   startMs: number
+  /** Start in quarter notes from the beginning. */
+  startQ: number
+  meter: { count: number; unit: number }
+}
+
+export interface Beat {
+  ms: number
+  /** First beat of the bar. */
+  downbeat: boolean
+  measure: number
+  /** 1-based beat number within the bar. */
+  number: number
 }
 
 /** Every instant at which some note starts, with the ids that start there (all staves). */
@@ -45,6 +57,8 @@ export interface Score {
   /** Maps tie-continuation ids to the id of the note they extend. */
   tieHead: Map<string, string>
   endMs: number
+  /** Metronome beats: quarter notes in simple time, dotted quarters in 6/8, 9/8 and 12/8. */
+  beats: Beat[]
   minPitch: number
   maxPitch: number
 }

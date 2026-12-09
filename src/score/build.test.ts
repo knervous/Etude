@@ -2,7 +2,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import createVerovioModule from 'verovio/wasm'
 import { VerovioToolkit } from 'verovio/esm'
-import { buildScore, handOf } from './build'
+import { beatGrid, buildScore, handOf } from './build'
 import { readMei } from './mei'
 
 const lib = (f: string) => new URL(`../../library/${f}`, import.meta.url)
@@ -31,7 +31,32 @@ describe('readMei', () => {
     ])
     expect(info.notes.get('x')).toEqual({ staff: 2, layer: 1, grace: false })
     expect(info.ties).toEqual([['x', 'y']])
-    expect(info.measures).toEqual([{ id: 'm1', label: '1' }])
+    expect(info.measures).toEqual([{ id: 'm1', label: '1', meter: { count: 4, unit: 4 } }])
+  })
+})
+
+describe('beatGrid', () => {
+  const tempo = [{ q: 0, ms: 0 }, { q: 100, ms: 50_000 }] // 120 bpm: 500 ms a quarter
+  const m = (index: number, startQ: number, count: number, unit: number) =>
+    ({ id: `m${index}`, index, label: String(index + 1), startMs: startQ * 500, startQ, meter: { count, unit } })
+
+  it('clicks quarters in 3/4 and marks downbeats', () => {
+    const beats = beatGrid([m(0, 0, 3, 4), m(1, 3, 3, 4)], tempo, 3000)
+    expect(beats.map((b) => [b.ms, b.number, b.downbeat])).toEqual([
+      [0, 1, true], [500, 2, false], [1000, 3, false], [1500, 1, true], [2000, 2, false], [2500, 3, false],
+    ])
+  })
+
+  it('clicks dotted quarters in 6/8', () => {
+    const beats = beatGrid([m(0, 0, 6, 8)], [{ q: 0, ms: 0 }, { q: 3, ms: 1500 }], 1500)
+    expect(beats.map((b) => b.ms)).toEqual([0, 750])
+  })
+
+  it('aligns a pickup bar to its end', () => {
+    // 4/4 with a one-beat pickup: the pickup is beat 4
+    const beats = beatGrid([m(0, 0, 4, 4), m(1, 1, 4, 4)], tempo, 2500)
+    expect(beats[0]).toMatchObject({ ms: 0, number: 4, downbeat: false })
+    expect(beats[1]).toMatchObject({ ms: 500, number: 1, downbeat: true })
   })
 })
 
@@ -68,6 +93,13 @@ describe.skipIf(!hasLibrary)('buildScore on library pieces', () => {
     expect(s.notes.length).toBeGreaterThan(100)
     expect(s.measures[0].startMs).toBe(0)
     expect(s.notes.every((n, i) => i === 0 || n.onMs >= s.notes[i - 1].onMs)).toBe(true)
+  })
+
+  it('builds a beat grid from the score meter', async () => {
+    const s = await load('opentiles/ode-to-joy.musicxml')
+    expect(s.measures[0].meter).toEqual({ count: 4, unit: 4 })
+    expect(s.beats.filter((b) => b.downbeat)).toHaveLength(s.measures.length)
+    expect(s.beats.length).toBe(s.measures.length * 4)
   })
 
   it('splits voice and piano in a Lied and folds ties into the first note', async () => {

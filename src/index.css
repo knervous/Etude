@@ -112,3 +112,10 @@ button.play { width: 42px; height: 36px; border-radius: 9px; border: none; backg
 .statusbar .zoom { display: flex; gap: 2px; }
 .statusbar .zoom button { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; font-size: 12px; color: var(--muted); }
 .statusbar .zoom button:hover { color: var(--text); border-color: var(--accent); }
+
+button.toggle { display: flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--panel-2); border-radius: 8px; padding: 5px 10px; color: var(--muted); }
+button.toggle.on { color: var(--text); border-color: var(--accent); }
+.beat-light { width: 9px; height: 9px; border-radius: 50%; background: #3a4456; transition: background 60ms; }
+.beat-light:not([data-beat='']) { background: var(--accent); }
+.beat-light.down { background: var(--close); box-shadow: 0 0 8px var(--close); }
+.count-in { position: absolute; inset: 0; display: none; place-items: center; font-size: 140px; font-weight: 700; color: rgba(91, 141, 239, 0.85); pointer-events: none; z-index: 4; text-shadow: 0 6px 30px rgba(0,0,0,.25); }

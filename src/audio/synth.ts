@@ -58,6 +58,15 @@ export class Synth {
     if (durMs !== undefined) s.noteOff(channel, pitch, { time: this.ctx.currentTime + Math.max(durMs, 30) / 1000 })
   }
 
+  /** A metronome click at an AudioContext time (GM drum channel: high / low wood block). */
+  click(accent: boolean, at: number): void {
+    const s = this.synth
+    if (!s) return
+    const note = accent ? 76 : 77
+    s.noteOn(9, note, accent ? 120 : 90, { time: Math.max(at, this.ctx.currentTime) })
+    s.noteOff(9, note, { time: Math.max(at, this.ctx.currentTime) + 0.08 })
+  }
+
   noteOff(channel: number, pitch: number): void {
     this.synth?.noteOff(channel, pitch)
   }

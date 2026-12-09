@@ -47,6 +47,8 @@ export interface Prefs {
   echo: boolean
   zoom: number
   rollSeconds: number
+  metronome: boolean
+  countIn: boolean
 }
 
 const defaultPrefs: Prefs = {
@@ -59,6 +61,8 @@ const defaultPrefs: Prefs = {
   echo: false,
   zoom: 50,
   rollSeconds: 3,
+  metronome: false,
+  countIn: true,
 }
 
 type Events = {
@@ -107,6 +111,9 @@ export class Session extends Emitter<Events> {
   private lastTick = 0
   private pendingMs = 0
   private pendingNotes = 0
+  /** Count-in in progress: real start time, beat length in real ms, number of beats. */
+  countIn: { start: number; beatMs: number; beats: number; perBar: number } | null = null
+  private clickedUpTo = -1
 
   constructor() {
     super()
@@ -117,7 +124,14 @@ export class Session extends Emitter<Events> {
     const tick = (now: number) => {
       if (this.engine?.running && this.lastTick) this.pendingMs += Math.min(now - this.lastTick, 250)
       this.lastTick = now
+      if (this.countIn && now >= this.countIn.start + this.countIn.beats * this.countIn.beatMs) {
+        const startAt = this.countIn.start + this.countIn.beats * this.countIn.beatMs
+        this.countIn = null
+        this.engine?.start(startAt)
+        this.emit('change', undefined)
+      }
       this.engine?.update(now)
+      this.scheduleClicks()
       if (this.pendingMs > 15_000) this.flushPractice()
       this.emit('frame', undefined)
       this.raf = requestAnimationFrame(tick)
@@ -136,6 +150,43 @@ export class Session extends Emitter<Events> {
     this.progress.logPractice(this.pendingNotes, Math.round(this.pendingMs))
     this.pendingMs = 0
     this.pendingNotes = 0
+  }
+
+  /** Schedules metronome clicks a little ahead of the clock. */
+  private scheduleClicks(): void {
+    const engine = this.engine
+    const synth = this.synth
+    if (!engine || !synth?.ready || !this.score || !this.prefs.metronome || !engine.running) return
+    const tempo = engine.settings.tempo
+    // The clock jumped back (seek or loop restart): start scheduling again from here.
+    if (engine.position < this.clickedUpTo - 200) this.clickedUpTo = engine.position - 1
+    const ahead = 150 * tempo
+    let limit = engine.position + ahead
+    // In wait mode never click past the note the player has not played yet.
+    const step = engine.currentStep()
+    if (step) limit = Math.min(limit, step.onMs + 1)
+    for (const b of this.score.beats) {
+      if (b.ms <= this.clickedUpTo) continue
+      if (b.ms > limit) break
+      if (b.ms >= engine.position - 30) synth.click(b.downbeat, synth.ctx.currentTime + (b.ms - engine.position) / tempo / 1000)
+      this.clickedUpTo = b.ms
+    }
+  }
+
+  /** The beat the clock is in (for the beat light), or the count-in beat. */
+  beatNow(now = performance.now()): { number: number; of: number; countIn: boolean } | null {
+    if (this.countIn) {
+      const k = Math.floor((now - this.countIn.start) / this.countIn.beatMs)
+      return { number: Math.min(k, this.countIn.beats - 1) % this.countIn.perBar + 1, of: this.countIn.perBar, countIn: true }
+    }
+    const engine = this.engine
+    const beats = this.score?.beats
+    if (!engine || !beats?.length) return null
+    let i = 0
+    while (i < beats.length - 1 && beats[i + 1].ms <= engine.position + 1) i++
+    const m = this.score!.measures[beats[i].measure]
+    const compound = m.meter.unit === 8 && m.meter.count % 3 === 0 && m.meter.count > 3
+    return { number: beats[i].number, of: compound ? m.meter.count / 3 : m.meter.count, countIn: false }
   }
 
   partLabel(): string {
@@ -326,21 +377,43 @@ export class Session extends Emitter<Events> {
   }
 
   play(): void {
-    if (!this.engine) return
+    const engine = this.engine
+    if (!engine || this.countIn) return
     if (!this.audioReady) void this.enableAudio()
     this.finishedStats = null
-    this.engine.start(performance.now())
+    if (engine.finished) engine.seek(engine.rangeStart())
+    this.clickedUpTo = engine.position - 1
+    const now = performance.now()
+    if (this.prefs.countIn && engine.settings.mode !== 'wait' && this.score?.beats.length) {
+      // One bar of clicks at the current tempo before the music starts.
+      const beats = this.score.beats
+      let i = beats.findIndex((b) => b.ms >= engine.position - 1)
+      if (i < 0) i = beats.length - 1
+      const next = beats[i + 1] ?? beats[i - 1]
+      const beatScoreMs = next ? Math.abs(next.ms - beats[i].ms) : 500
+      const beatMs = beatScoreMs / engine.settings.tempo
+      const m = this.score.measures[beats[i].measure].meter
+      const perBar = m.unit === 8 && m.count % 3 === 0 && m.count > 3 ? m.count / 3 : m.count
+      const lead = 60
+      this.countIn = { start: now + lead, beatMs, beats: perBar, perBar }
+      if (this.synth?.ready) {
+        for (let k = 0; k < perBar; k++) this.synth.click(k === 0, this.synth.ctx.currentTime + (lead + k * beatMs) / 1000)
+      }
+    } else {
+      engine.start(now)
+    }
     this.emit('change', undefined)
   }
 
   pause(): void {
+    this.countIn = null
     this.engine?.pause()
     this.synth?.silence()
     this.emit('change', undefined)
   }
 
   toggle(): void {
-    if (this.engine?.running) this.pause()
+    if (this.engine?.running || this.countIn) this.pause()
     else this.play()
   }
 

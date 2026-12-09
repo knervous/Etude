@@ -63,6 +63,15 @@ export function RollView({ session }: { session: Session }) {
       const stepIds = new Set(step?.notes.map((n) => n.id))
       const sounding = new Set<number>()
 
+      // Beat lines: faint on each beat, stronger on the downbeat.
+      for (const b of score.beats) {
+        if (b.ms < pos) continue
+        if (b.ms > pos + ahead) break
+        const y = area - (b.ms - pos) * pxPerMs
+        ctx.fillStyle = b.downbeat ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.05)'
+        ctx.fillRect(0, Math.round(y), W, 1)
+      }
+
       // Octave guides
       ctx.fillStyle = 'rgba(255,255,255,0.035)'
       for (const p of whites) if (p % 12 === 0) ctx.fillRect(keyRect(p)[0], 0, 1, area)
