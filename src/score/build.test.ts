@@ -8,6 +8,13 @@ import { readMei } from './mei'
 const lib = (f: string) => new URL(`../../library/${f}`, import.meta.url)
 const hasLibrary = existsSync(lib('index.json'))
 
+async function fromXml(xml: string) {
+  const tk = new VerovioToolkit(await createVerovioModule())
+  tk.setOptions({ xmlIdSeed: 1 })
+  tk.loadData(xml)
+  return buildScore(tk)
+}
+
 async function load(file: string) {
   const tk = new VerovioToolkit(await createVerovioModule())
   tk.setOptions({ xmlIdSeed: 1 })
@@ -120,4 +127,32 @@ describe.skipIf(!hasLibrary)('buildScore on library pieces', () => {
     const s = await load('lieder/lc4976777.mxl')
     expect(s.parts.map((p) => p.name)).toEqual(['Voice', 'Piano'])
   })
+
+  it('plays both passes of a repeat and maps the second back to the engraved note', async () => {
+    const s = await fromXml(`<?xml version="1.0"?><score-partwise version="3.1"><part-list><score-part id="P1"><part-name>P</part-name></score-part></part-list><part id="P1">
+      <measure number="1"><attributes><divisions>1</divisions><time><beats>2</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+      <barline location="left"><repeat direction="forward"/></barline>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><type>half</type></note>
+      <barline location="right"><bar-style>light-heavy</bar-style><repeat direction="backward"/></barline></measure>
+      <measure number="2"><note><pitch><step>E</step><octave>4</octave></pitch><duration>2</duration><type>half</type></note></measure></part></score-partwise>`)
+    expect(s.measures.map((m) => [m.label, m.pass, m.notated, m.index])).toEqual([['1', 1, 0, 0], ['1', 2, 0, 1], ['2', 1, 1, 2]])
+    expect(s.notes.map((n) => [n.pitch, n.onMs, n.measure])).toEqual([[60, 0, 0], [60, 1000, 1], [64, 2000, 2]])
+    const [first, second] = s.notes
+    expect(second.id).not.toBe(first.id)
+    expect(second.glyph).toBe(first.glyph)
+    expect(s.byGlyph.get(first.glyph)).toEqual([first, second])
+    expect(s.beats.filter((b) => b.downbeat).map((b) => b.ms)).toEqual([0, 1000, 2000])
+  })
+
+  it.skipIf(!hasLibrary)('follows repeats and endings in a real score without gaps', async () => {
+    const s = await load('lieder/lc5001880.mxl')
+    expect(s.measures.length).toBe(17)
+    expect(s.measures.filter((m) => m.pass === 2).length).toBe(7)
+    expect(s.notes.some((n) => n.id !== n.glyph)).toBe(true)
+    const starts = [...new Set(s.notes.map((n) => n.onMs))]
+    const gaps = starts.slice(1).map((t, i) => t - starts[i])
+    expect(Math.max(...gaps)).toBeLessThan(3000)
+    expect(s.endMs - starts[starts.length - 1]).toBeLessThan(5000)
+  })
 })
+

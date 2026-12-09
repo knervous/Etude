@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { accuracyOf } from '../practice/engine'
 import type { Session } from '../session'
+import { barName, barShort } from '../score/types'
 
 const colorFor = (acc: number | null): string | undefined => {
   if (acc === null) return undefined
@@ -98,11 +99,11 @@ export function BarStrip({ session }: { session: Session }) {
             key={m.id}
             className={`bar${inLoop ? ' in-loop' : ''}${i === current ? ' current' : ''}`}
             style={{ flexGrow: Math.max(next - m.startMs, 1) }}
-            title={`Bar ${m.label}${acc !== null ? ` · ${acc}% this pass` : ''}${past ? ` · ${past.score}% remembered (${past.attempts}×)` : ''}`}
+            title={`Bar ${barName(m)}${acc !== null ? ` · ${acc}% this pass` : ''}${past ? ` · ${past.score}% remembered (${past.attempts}×)` : ''}`}
           >
             <span className="fill" style={{ background: colorFor(acc), height: live?.total ? `${(100 * done) / live.total}%` : 0 }} />
             {past && past.score < 90 && <span className="weak" style={{ background: colorFor(past.score) }} />}
-            {(i === 0 || (i + 1) % 4 === 0) && <span className="num">{m.label}</span>}
+            {(i === 0 || (i + 1) % 4 === 0) && <span className="num">{barShort(m)}</span>}
           </div>
         )
       })}

@@ -1,5 +1,5 @@
 import { readMei } from './mei'
-import type { Beat, Measure, Onset, Part, Score, ScoreNote } from './types'
+import { glyphOf, type Beat, type Measure, type Onset, type Part, type Score, type ScoreNote } from './types'
 
 /** The subset of the Verovio toolkit used to build a score, so tests can pass a real or fake one. */
 export interface ToolkitLike {
@@ -17,13 +17,13 @@ export function buildScore(tk: ToolkitLike): Score {
   const mei = readMei(tk.getMEI())
   const timemap = tk.renderToTimemap({ includeMeasures: true })
 
-  // Tie chains: every continuation points at the first note of its chain.
-  const tieHead = new Map<string, string>()
+  // Tie chains, between engraved notes: every continuation points at the first note of its chain.
+  const tieGlyph = new Map<string, string>()
   for (const [start, end] of mei.ties) {
     if (!end) continue
     let head = start
-    while (tieHead.has(head)) head = tieHead.get(head)!
-    tieHead.set(end, head)
+    while (tieGlyph.has(head)) head = tieGlyph.get(head)!
+    tieGlyph.set(end, head)
   }
 
   const staffPart = new Map<number, number>()
@@ -32,9 +32,14 @@ export function buildScore(tk: ToolkitLike): Score {
     return { index, name: p.name, staves: p.staves, program: p.program }
   })
 
+  // The timemap follows repeats: later passes use ids like `<id>-rend2` that are in neither the MEI nor the SVG.
+  // Measures and notes are kept in playing order, each pass its own, and point back at what is engraved.
   const measureIndex = new Map(mei.measures.map((m, i) => [m.id, i]))
   const measures: Measure[] = []
+  const played = new Map<string, number>()
+  const passes = new Map<string, number>()
   const byId = new Map<string, ScoreNote>()
+  const tieHead = new Map<string, string>()
   const notes: ScoreNote[] = []
   const onsets: Onset[] = []
   let current = 0
@@ -42,30 +47,42 @@ export function buildScore(tk: ToolkitLike): Score {
 
   for (const entry of timemap) {
     if (entry.measureOn !== undefined) {
-      current = measureIndex.get(entry.measureOn) ?? measures.length
-      if (!measures.some((m) => m.id === entry.measureOn)) {
+      const known = played.get(entry.measureOn)
+      if (known !== undefined) current = known
+      else {
+        const base = glyphOf(entry.measureOn)
+        const notated = measureIndex.get(base) ?? Math.min(measures.length, mei.measures.length - 1)
+        const pass = (passes.get(base) ?? 0) + 1
+        passes.set(base, pass)
+        current = measures.length
+        played.set(entry.measureOn, current)
         measures.push({
           id: entry.measureOn,
           index: current,
-          label: mei.measures[current]?.label ?? String(current + 1),
+          notated,
+          pass,
+          label: mei.measures[notated]?.label ?? String(notated + 1),
           startMs: entry.tstamp,
           startQ: entry.qstamp ?? 0,
-          meter: mei.measures[current]?.meter ?? { count: 4, unit: 4 },
+          meter: mei.measures[notated]?.meter ?? { count: 4, unit: 4 },
         })
       }
     }
     if (!entry.on?.length) continue
     const ids: string[] = []
     for (const id of entry.on) {
-      const info = mei.notes.get(id)
+      const glyph = glyphOf(id)
+      const info = mei.notes.get(glyph)
       if (!info) continue
       const midi = tk.getMIDIValuesForElement(id)
       if (!midi || typeof midi.pitch !== 'number') continue
-      const head = tieHead.get(id)
-      if (head) {
-        const headNote = byId.get(head)
-        if (headNote) {
+      const headGlyph = tieGlyph.get(glyph)
+      if (headGlyph) {
+        const headNote = byId.get(headGlyph + id.slice(glyph.length)) ?? byId.get(headGlyph)
+        // Only fold a continuation into a head that is still sounding (a repeat can separate them).
+        if (headNote && headNote.onMs + headNote.durMs >= entry.tstamp - 50) {
           headNote.tied.push(id)
+          tieHead.set(id, headNote.id)
           headNote.durMs = Math.max(headNote.durMs, entry.tstamp + midi.duration - headNote.onMs)
           endMs = Math.max(endMs, headNote.onMs + headNote.durMs)
           ids.push(id)
@@ -74,6 +91,7 @@ export function buildScore(tk: ToolkitLike): Score {
       }
       const note: ScoreNote = {
         id,
+        glyph,
         staff: info.staff,
         layer: info.layer,
         part: staffPart.get(info.staff) ?? 0,
@@ -92,10 +110,17 @@ export function buildScore(tk: ToolkitLike): Score {
     if (ids.length) onsets.push({ onMs: entry.tstamp, ids })
   }
 
-  measures.sort((a, b) => a.startMs - b.startMs)
   const tempoMap = timemap.filter((e) => typeof e.qstamp === 'number').map((e) => ({ q: e.qstamp!, ms: e.tstamp }))
   const beats = beatGrid(measures, tempoMap, endMs)
   notes.sort((a, b) => a.onMs - b.onMs || a.pitch - b.pitch)
+  const byGlyph = new Map<string, ScoreNote[]>()
+  for (const n of notes) {
+    for (const g of new Set([n.glyph, ...n.tied.map(glyphOf)])) {
+      const list = byGlyph.get(g)
+      if (list) list.push(n)
+      else byGlyph.set(g, [n])
+    }
+  }
   const pitches = notes.map((n) => n.pitch)
   const staves = [...new Set(parts.flatMap((p) => p.staves))].sort((a, b) => a - b)
   if (!parts.length) parts.push({ index: 0, name: 'Score', staves, program: 0 })
@@ -106,6 +131,7 @@ export function buildScore(tk: ToolkitLike): Score {
     notes,
     onsets,
     tieHead,
+    byGlyph,
     endMs,
     beats,
     minPitch: pitches.length ? Math.min(...pitches) : 60,

@@ -1,6 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import type { Mode } from './practice/engine'
 import { Session, type Hands, type PieceEntry, type Prefs, type Summary } from './session'
+import { barShort } from './score/types'
 import { BarStrip } from './ui/BarStrip'
 import { Library } from './ui/Library'
 import { RollView } from './ui/RollView'
@@ -157,7 +158,7 @@ export default function App() {
     'no-device': 'No MIDI keyboard found',
     ready: midi.devices.join(', '),
   }[midi.status]
-  const label = (i: number) => score?.measures[i]?.label ?? String(i + 1)
+  const label = (i: number) => barShort(score?.measures[i], String(i + 1))
 
   return (
     <div className="app">

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { Result, Step } from '../practice/engine'
 import type { Session } from '../session'
-import type { ScoreNote } from '../score/types'
+import { glyphOf, type ScoreNote } from '../score/types'
 
 interface Stop {
   onMs: number
@@ -23,31 +23,50 @@ export function StaffView({ session }: { session: Session }) {
     const scroll = scrollRef.current!
     const content = contentRef.current!
     const cursor = cursorRef.current!
+    // Keyed by SVG id. With repeats several played notes share one engraved note: it shows the pass nearest the cursor.
     const els = new Map<string, Element>()
-    let byId = new Map<string, ScoreNote>()
+    const shown = new Map<string, string>()
     let stops: Stop[] = []
     let currentIds: string[] = []
     let lastSystem = -1
     let lastPosition = -1
+    let lastBar = -1
     let renderedWidth = 0
 
     const setResult = (note: ScoreNote, result: Result | null) => {
       for (const id of [note.id, ...note.tied]) {
-        const el = els.get(id)
+        const glyph = glyphOf(id)
+        const el = els.get(glyph)
         if (!el) continue
+        shown.set(glyph, note.id)
         el.classList.remove(...RESULT_CLASSES)
         if (result) el.classList.add(`res-${result}`)
       }
     }
+    // A repeated note shows the latest pass the cursor has reached (the first pass before that), so each
+    // pass starts clean when the cursor gets to its bar.
+    const repaintRepeats = () => {
+      const score = session.score
+      const engine = session.engine
+      if (!score || !engine) return
+      const bar = engine.measureAt(engine.position)
+      for (const [glyph, list] of score.byGlyph) {
+        if (list.length < 2) continue
+        let pick = list[0]
+        for (const n of list) if (n.measure <= bar) pick = n
+        if (shown.get(glyph) !== pick.id) setResult(pick, engine.results.get(pick.id) ?? null)
+      }
+    }
     const setStep = (step: Step | null) => {
       for (const id of currentIds) els.get(id)?.classList.remove('cur')
-      currentIds = step ? step.notes.flatMap((n) => [n.id, ...n.tied]) : []
+      currentIds = step ? step.notes.flatMap((n) => [n.id, ...n.tied]).map(glyphOf) : []
       for (const id of currentIds) els.get(id)?.classList.add('cur')
     }
 
     const render = () => {
       const score = session.score
       els.clear()
+      shown.clear()
       stops = []
       if (!score) {
         content.innerHTML = ''
@@ -55,7 +74,6 @@ export function StaffView({ session }: { session: Session }) {
       }
       renderedWidth = scroll.clientWidth
       content.innerHTML = session.renderSvg(renderedWidth - 16)
-      byId = new Map(score.notes.map((n) => [n.id, n]))
       content.querySelectorAll('g.note').forEach((el) => els.set(el.id, el))
       const base = content.getBoundingClientRect()
       const systems = new Map<Element, { index: number; top: number; height: number }>()
@@ -63,7 +81,7 @@ export function StaffView({ session }: { session: Session }) {
         let x = Infinity
         let sys: { index: number; top: number; height: number } | undefined
         for (const id of onset.ids) {
-          const el = els.get(id)
+          const el = els.get(glyphOf(id))
           if (!el) continue
           const head = el.querySelector('.notehead') ?? el
           const r = head.getBoundingClientRect()
@@ -83,15 +101,18 @@ export function StaffView({ session }: { session: Session }) {
       }
       const engine = session.engine
       if (engine) {
+        const byId = new Map(score.notes.map((n) => [n.id, n]))
         for (const [id, result] of engine.results) {
           const note = byId.get(id)
           if (note) setResult(note, result)
         }
+        repaintRepeats()
         currentIds = []
         setStep(engine.currentStep())
       }
       lastSystem = -1
       lastPosition = -1
+      lastBar = -1
       frame()
     }
 
@@ -112,7 +133,8 @@ export function StaffView({ session }: { session: Session }) {
       const a = stops[lo]
       const b = stops[lo + 1]
       let x = a.x
-      if (b && b.system === a.system && p > a.onMs) x = a.x + (b.x - a.x) * Math.min(1, (p - a.onMs) / (b.onMs - a.onMs))
+      // A repeat can jump back within a system: never sweep the cursor backwards.
+      if (b && b.system === a.system && b.x > a.x && p > a.onMs) x = a.x + (b.x - a.x) * Math.min(1, (p - a.onMs) / (b.onMs - a.onMs))
       cursor.style.display = 'block'
       cursor.style.transform = `translate(${x - 9}px, ${a.top - 6}px)`
       cursor.style.height = `${a.height + 12}px`
@@ -120,6 +142,11 @@ export function StaffView({ session }: { session: Session }) {
 
       const jumped = Math.abs(p - lastPosition) > 1500 || p < lastPosition
       lastPosition = p
+      const bar = engine.measureAt(p)
+      if (bar !== lastBar) {
+        lastBar = bar
+        repaintRepeats()
+      }
       if (session.prefs.layout === 'strip') {
         if (engine.running || jumped) scroll.scrollLeft = x - scroll.clientWidth * 0.3
       } else if (a.system !== lastSystem || jumped) {
@@ -132,9 +159,13 @@ export function StaffView({ session }: { session: Session }) {
 
     const onClick = (e: MouseEvent) => {
       const g = (e.target as Element).closest('g.note')
-      if (!g || !session.score) return
-      const note = byId.get(session.score.tieHead.get(g.id) ?? g.id)
-      if (note) session.seek(note.onMs)
+      const list = g && session.score?.byGlyph.get(g.id)
+      if (!list?.length) return
+      // A repeated note seeks to the pass nearest where you are now.
+      const p = session.engine?.position ?? 0
+      let best = list[0]
+      for (const n of list) if (Math.abs(n.onMs - p) < Math.abs(best.onMs - p)) best = n
+      session.seek(best.onMs)
     }
     content.addEventListener('click', onClick)
 

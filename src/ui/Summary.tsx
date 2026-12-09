@@ -1,4 +1,5 @@
 import { accuracyOf } from '../practice/engine'
+import { barShort } from '../score/types'
 import type { Session, Summary as SummaryData } from '../session'
 
 const BIN = 25
@@ -40,7 +41,7 @@ export function SummaryPanel({ session, data, onClose }: { session: Session; dat
   const bars = [...data.bars.entries()].filter(([, b]) => b.total > 0).sort((a, b) => a[0] - b[0])
   const scored = bars.map(([m, b]) => [m, accuracyOf(b) ?? 100] as const)
   const worst = [...scored].sort((a, b) => a[1] - b[1])[0]
-  const label = (m: number) => score?.measures[m]?.label ?? String(m + 1)
+  const label = (m: number) => barShort(score?.measures[m], String(m + 1))
   const tempo = Math.round(data.tempo * 100)
 
   const again = () => {
