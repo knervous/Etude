@@ -1,6 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import type { Mode } from './practice/engine'
 import { Session, type Hands, type PieceEntry, type Prefs } from './session'
+import { BarStrip } from './ui/BarStrip'
 import { Library } from './ui/Library'
 import { RollView } from './ui/RollView'
 import { StaffView } from './ui/StaffView'
@@ -245,6 +246,7 @@ export default function App() {
         )}
       </header>
 
+      <BarStrip session={session} />
       <main className={`stage view-${prefs.view}`}>
         {prefs.view !== 'roll' && <StaffView session={session} />}
         {prefs.view !== 'staff' && <RollView session={session} />}
