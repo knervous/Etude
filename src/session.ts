@@ -1,7 +1,8 @@
 import type { VerovioToolkit } from 'verovio/esm'
 import { channelForPart, ECHO_CHANNEL, Synth } from './audio/synth'
 import { InputHub, type NoteInput } from './input/input'
-import { PracticeEngine, type Judgement, type Mode, type Result, type Stats, type Step } from './practice/engine'
+import { PracticeEngine, type BarStats, type Judgement, type Mode, type Result, type Stats, type Step } from './practice/engine'
+import { median, ProgressStore } from './progress/store'
 import { buildScore } from './score/build'
 import type { Score, ScoreNote } from './score/types'
 import { getToolkit, loadInto } from './score/verovio'
@@ -21,6 +22,21 @@ export interface PieceEntry {
 }
 
 export type Hands = 'both' | 'right' | 'left'
+
+export interface Summary {
+  pieceId: string
+  stats: Stats
+  accuracy: number | null
+  bars: Map<number, BarStats>
+  offsets: number[]
+  medianOffset: number | null
+  loop: { from: number; to: number } | null
+  mode: Mode
+  tempo: number
+  part: string
+  /** Best full-piece accuracy before this pass. */
+  previousBest: number | null
+}
 export interface Prefs {
   mode: Mode
   tempo: number
@@ -84,7 +100,13 @@ export class Session extends Emitter<Events> {
   lastPass: Stats | null = null
   passes: number[] = []
   finishedStats: Stats | null = null
+  /** The last completed pass, for the summary panel. */
+  summary: Summary | null = null
+  readonly progress = new ProgressStore()
   private raf = 0
+  private lastTick = 0
+  private pendingMs = 0
+  private pendingNotes = 0
 
   constructor() {
     super()
@@ -93,15 +115,71 @@ export class Session extends Emitter<Events> {
     this.input.onChange(() => this.emit('change', undefined))
     void this.input.enableMidi()
     const tick = (now: number) => {
+      if (this.engine?.running && this.lastTick) this.pendingMs += Math.min(now - this.lastTick, 250)
+      this.lastTick = now
       this.engine?.update(now)
+      if (this.pendingMs > 15_000) this.flushPractice()
       this.emit('frame', undefined)
       this.raf = requestAnimationFrame(tick)
     }
     this.raf = requestAnimationFrame(tick)
+    window.addEventListener('pagehide', () => this.flushPractice())
   }
 
   dispose(): void {
     cancelAnimationFrame(this.raf)
+    this.flushPractice()
+  }
+
+  /** Adds practice time and notes played to today's log. */
+  flushPractice(): void {
+    this.progress.logPractice(this.pendingNotes, Math.round(this.pendingMs))
+    this.pendingMs = 0
+    this.pendingNotes = 0
+  }
+
+  partLabel(): string {
+    const part = this.score?.parts[this.partIndex]
+    if (!part) return ''
+    if (part.staves.length !== 2 || this.prefs.hands === 'both') return part.name
+    return `${part.name} · ${this.prefs.hands} hand`
+  }
+
+  private recordPass(stats: Stats): void {
+    const engine = this.engine
+    const piece = this.piece
+    if (!engine || !piece) return
+    const loop = engine.settings.loop
+    const previousBest = this.progress.get(piece.id)?.best ?? null
+    const accuracy = engine.accuracy()
+    const medianOffset = median(engine.offsets)
+    this.summary = {
+      pieceId: piece.id,
+      stats,
+      accuracy,
+      bars: new Map(engine.bars),
+      offsets: [...engine.offsets],
+      medianOffset,
+      loop,
+      mode: engine.settings.mode,
+      tempo: engine.settings.tempo,
+      part: this.partLabel(),
+      previousBest,
+    }
+    if (engine.settings.mode !== 'listen') {
+      this.progress.record(piece.id, { mode: engine.settings.mode, tempo: engine.settings.tempo, part: this.partLabel(), accuracy, stats, loop, medianOffset }, engine.bars)
+    }
+    this.flushPractice()
+  }
+
+  private rememberSettings(): void {
+    if (!this.piece) return
+    this.progress.saveSettings(this.piece.id, {
+      tempo: this.prefs.tempo,
+      hands: this.prefs.hands,
+      partIndex: this.partIndex,
+      loop: this.loopOn ? this.loop : null,
+    })
   }
 
   /** Starts audio; call from a click or key handler. */
@@ -136,11 +214,13 @@ export class Session extends Emitter<Events> {
       this.emit('rerender', undefined)
     }
     if (patch.mode !== undefined || patch.hands !== undefined || patch.accompany !== undefined) this.synth?.silence()
+    if (patch.tempo !== undefined || patch.hands !== undefined) this.rememberSettings()
     this.emit('change', undefined)
   }
 
   setPart(index: number): void {
     this.partIndex = index
+    this.rememberSettings()
     this.engine?.configure({ practise: this.practiseStaves() })
     this.synth?.silence()
     this.emit('change', undefined)
@@ -172,27 +252,36 @@ export class Session extends Emitter<Events> {
       this.tk = tk
       this.piece = piece
       this.score = score
-      // Practise the keyboard part by default (a part on two staves), else the first part.
+      // Practise the keyboard part by default (a part on two staves), else the first part,
+      // unless this piece was practised before: then pick up where it was left.
+      const saved = this.progress.get(piece.id)?.settings ?? {}
       const keyboard = score.parts.findIndex((p) => p.staves.length === 2)
-      this.partIndex = keyboard >= 0 ? keyboard : 0
-      this.loop = null
-      this.loopOn = false
+      this.partIndex = saved.partIndex !== undefined && saved.partIndex < score.parts.length ? saved.partIndex : keyboard >= 0 ? keyboard : 0
+      if (saved.tempo !== undefined || saved.hands !== undefined) {
+        this.prefs = { ...this.prefs, ...(saved.tempo !== undefined ? { tempo: saved.tempo } : {}), ...(saved.hands ? { hands: saved.hands as Hands } : {}) }
+      }
+      const savedLoop = saved.loop && saved.loop.to < score.measures.length ? saved.loop : null
+      this.loop = savedLoop
+      this.loopOn = !!savedLoop
       this.passes = []
       this.lastPass = null
       this.finishedStats = null
+      this.summary = null
       this.engine = new PracticeEngine(
         score,
-        { mode: this.prefs.mode, tempo: this.prefs.tempo, accompany: this.prefs.accompany, practise: this.practiseStaves() },
+        { mode: this.prefs.mode, tempo: this.prefs.tempo, accompany: this.prefs.accompany, practise: this.practiseStaves(), loop: this.loopOn ? this.loop : null },
         {
           play: (n, dur) => this.synth?.noteOn(channelForPart(n.part), n.pitch, this.isPractised(n) ? 80 : 62, dur),
           result: (note, result) => this.emit('result', { note, result }),
           step: (s) => this.emit('step', s),
           finished: (stats) => {
             this.finishedStats = stats
+            this.recordPass(stats)
             this.emit('change', undefined)
           },
           pass: (stats) => {
             this.lastPass = stats
+            this.recordPass(stats)
             const acc = this.engine?.accuracy()
             if (acc !== null && acc !== undefined) this.passes = [...this.passes, acc].slice(-8)
             this.emit('change', undefined)
@@ -226,6 +315,7 @@ export class Session extends Emitter<Events> {
       if (e.source !== 'midi' || this.prefs.echo) this.synth?.noteOn(ECHO_CHANNEL, e.pitch, e.velocity)
       const wasRunning = this.engine?.running
       const judgement = this.engine?.noteOn(e.pitch, e.time) ?? 'ignored'
+      if (judgement !== 'ignored') this.pendingNotes++
       if (!wasRunning && this.engine?.running) this.finishedStats = null
       this.held.set(e.pitch, judgement)
     } else {
@@ -283,6 +373,7 @@ export class Session extends Emitter<Events> {
     this.loopOn = on
     this.passes = []
     this.engine?.configure({ loop: on ? this.loop : null })
+    this.rememberSettings()
     this.emit('change', undefined)
   }
 

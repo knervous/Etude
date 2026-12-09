@@ -58,6 +58,22 @@ export interface EngineEvents {
 
 const emptyStats = (total: number): Stats => ({ good: 0, early: 0, late: 0, retry: 0, missed: 0, wrong: 0, total })
 
+/** Per-bar tallies for the current pass: the heat map and "practise the weakest bars". */
+export interface BarStats {
+  good: number
+  close: number
+  missed: number
+  wrong: number
+  total: number
+}
+
+/** Score for a set of results: wrong and late notes cost half, misses cost all. 0-100, or null if nothing judged. */
+export function accuracyOf(s: { good: number; close: number; missed: number; wrong: number }): number | null {
+  const judged = s.good + s.close + s.missed
+  if (!judged) return null
+  return Math.round((100 * (s.good + 0.5 * s.close)) / (judged + 0.5 * s.wrong))
+}
+
 function lowerBound<T>(items: T[], value: number, key: (t: T) => number): number {
   let lo = 0
   let hi = items.length
@@ -79,6 +95,9 @@ export class PracticeEngine {
   finished = false
   results = new Map<string, Result>()
   stats: Stats = emptyStats(0)
+  bars = new Map<number, BarStats>()
+  /** Signed timing offsets (real ms, negative = early) of notes matched in play mode this pass. */
+  offsets: number[] = []
   steps: Step[] = []
   stepIndex = 0
 
@@ -167,6 +186,9 @@ export class PracticeEngine {
     this.stepIndex = lowerBound(this.steps, this.position - 0.5, (s) => s.onMs)
     const inRange = this.practised.filter((n) => n.onMs >= Math.max(start, this.position - 0.5) && n.onMs < end)
     this.stats = emptyStats(inRange.length)
+    this.bars = new Map()
+    for (const n of inRange) this.bar(n.measure).total++
+    this.offsets = []
     this.events.step?.(this.currentStep())
   }
 
@@ -240,9 +262,25 @@ export class PracticeEngine {
     }
   }
 
+  private bar(measure: number): BarStats {
+    let b = this.bars.get(measure)
+    if (!b) this.bars.set(measure, (b = { good: 0, close: 0, missed: 0, wrong: 0, total: 0 }))
+    return b
+  }
+
+  private wrongAt(pitch: number, measure: number): void {
+    this.stats.wrong++
+    this.bar(measure).wrong++
+    this.events.wrong?.(pitch)
+  }
+
   private mark(note: ScoreNote, result: Result): void {
     this.results.set(note.id, result)
     this.stats[result]++
+    const b = this.bar(note.measure)
+    if (result === 'good') b.good++
+    else if (result === 'missed') b.missed++
+    else b.close++
     this.events.result?.(note, result)
   }
 
@@ -268,9 +306,8 @@ export class PracticeEngine {
       }
       if (step.notes.some((n) => n.pitch === pitch)) return 'ignored'
       if (this.isGraceNear(pitch, step.onMs)) return 'ignored'
-      this.stats.wrong++
       this.stepHadWrong = true
-      this.events.wrong?.(pitch)
+      this.wrongAt(pitch, step.notes[0].measure)
       return 'wrong'
     }
 
@@ -286,11 +323,11 @@ export class PracticeEngine {
     }
     if (!best) {
       if (this.isGraceNear(pitch, at)) return 'ignored'
-      this.stats.wrong++
-      this.events.wrong?.(pitch)
+      this.wrongAt(pitch, this.measureAt(at))
       return 'wrong'
     }
     const offset = (at - best.onMs) / tempo
+    this.offsets.push(offset)
     this.mark(best, Math.abs(offset) <= goodMs ? 'good' : offset < 0 ? 'early' : 'late')
     return 'match'
   }
@@ -307,8 +344,7 @@ export class PracticeEngine {
 
   accuracy(): number | null {
     const s = this.stats
-    const judged = s.good + s.early + s.late + s.retry + s.missed
-    if (!judged) return null
-    return Math.round((100 * (s.good + 0.5 * (s.early + s.late + s.retry))) / (judged + s.wrong * 0.5))
+    return accuracyOf({ good: s.good, close: s.early + s.late + s.retry, missed: s.missed, wrong: s.wrong })
   }
+
 }

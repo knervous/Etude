@@ -124,6 +124,24 @@ describe('play-along mode', () => {
   })
 })
 
+describe('per-bar stats', () => {
+  it('tallies results and wrong notes by bar, and records play-mode offsets', () => {
+    const { e } = harness({ mode: 'play', practise: [1] })
+    expect(e.bars.get(0)?.total).toBe(4)
+    expect(e.bars.get(1)?.total).toBe(2)
+    e.start(0)
+    e.update(10)
+    e.noteOn(72, 10)
+    e.update(380)
+    e.noteOn(74, 380)
+    e.update(2100)
+    e.noteOn(60, 2100)
+    expect(e.bars.get(0)).toMatchObject({ good: 1, close: 1, missed: 2 })
+    expect(e.bars.get(1)).toMatchObject({ wrong: 1 })
+    expect(e.offsets).toEqual([10, -120])
+  })
+})
+
 describe('looping', () => {
   it('restarts the loop and reports each pass', () => {
     const passes: number[] = []
