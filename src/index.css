@@ -63,6 +63,7 @@ button.play { width: 42px; height: 36px; border-radius: 9px; border: none; backg
 .staff-content g.note.res-good { fill: #15803d; color: #15803d; stroke: #15803d; }
 .staff-content g.note.res-early, .staff-content g.note.res-late, .staff-content g.note.res-retry { fill: #c27803; color: #c27803; stroke: #c27803; }
 .staff-content g.note.res-missed { fill: #dc2626; color: #dc2626; stroke: #dc2626; }
+.staff-content g.note g.verse { fill: #1b1f27; color: #1b1f27; stroke: none; } /* lyrics live inside note groups; keep them black */
 .staff-cursor { position: absolute; left: 8px; top: 8px; width: 18px; border-radius: 9px; background: rgba(91, 141, 239, 0.16); border: 2px solid rgba(91, 141, 239, 0.55); pointer-events: none; display: none; }
 .staff-cursor.waiting { background: rgba(245, 165, 36, 0.16); border-color: rgba(245, 165, 36, 0.8); }
 

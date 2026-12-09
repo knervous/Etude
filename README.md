@@ -80,6 +80,7 @@ Candidates for later:
 ## Next
 
 - Repeats and voltas: playback currently reads straight through, as written.
+- An "any octave" option for melody lines. Some scores write the voice with an octave clef (e.g. Heidenröslein in OpenScore uses a treble clef marked 8 up), so the expected pitch is an octave above where the note sits.
 - Per-bar accuracy heat map, and saved progress for each piece and note.
 - Count-in and metronome; a "hide the next bar" sight-reading drill; a pedal (CC64) display.
 - Verovio in a Web Worker (the bundle is 8.9 MB, almost all of it wasm), and the library in real storage.
