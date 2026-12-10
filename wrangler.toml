@@ -1,0 +1,30 @@
+name = "etude"
+account_id = "888c97b8b3a546b8410f2272291f63f3"
+main = "worker/index.mjs"
+compatibility_date = "2026-10-01"
+workers_dev = false
+preview_urls = false
+keep_vars = true
+routes = [{ pattern = "etude.eltania.com", custom_domain = true }]
+
+[vars]
+TURNSTILE_HOSTNAME = "etude.eltania.com"
+
+[assets]
+directory = "./dist"
+run_worker_first = ["/api/*", "/media/*"]
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "etude-media"
+
+[[ratelimits]]
+name = "ACCESS_LIMITER"
+namespace_id = "1002"
+simple = { limit = 12, period = 60 }
+
+[observability]
+enabled = true
+
+[observability.logs]
+invocation_logs = false

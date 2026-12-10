@@ -1,6 +1,7 @@
 import type { VerovioToolkit } from 'verovio/esm'
 import { channelForPart, ECHO_CHANNEL, Synth } from './audio/synth'
 import { InputHub, type NoteInput } from './input/input'
+import { fetchMedia } from './media'
 import { PracticeEngine, type BarStats, type Judgement, type Mode, type Result, type Stats, type Step } from './practice/engine'
 import { median, ProgressStore } from './progress/store'
 import { buildScore } from './score/build'
@@ -11,6 +12,7 @@ export interface PieceEntry {
   id: string
   title: string
   composer: string
+  composerUrl?: string
   collection?: string | null
   died: number | null
   difficulty: number | null
@@ -70,7 +72,7 @@ const defaultPrefs: Prefs = {
   layout: 'sheet',
   view: 'keys',
   targets: false,
-  echo: false,
+  echo: true,
   zoom: 50,
   rollSeconds: 3,
   metronome: false,
@@ -117,6 +119,10 @@ export class Session extends Emitter<Events> {
   loopOn = false
   loading = false
   error: string | null = null
+  audioError: string | null = null
+  instrument: { file: string; preset: string } | null = null
+  instrumentLoading = false
+  instrumentError: string | null = null
   /** Keys the player is holding, with how each press was judged. */
   held = new Map<number, Judgement>()
   lastPass: Stats | null = null
@@ -132,13 +138,23 @@ export class Session extends Emitter<Events> {
   /** Count-in in progress: real start time, beat length in real ms, number of beats. */
   countIn: { start: number; beatMs: number; beats: number; perBar: number } | null = null
   private clickedUpTo = -1
+  private active = false
+  private sustained = false
+  private pendingSound = new Map<number, NoteInput>()
+  private audioRequest: Promise<boolean> | null = null
+  private playbackRequest: object | null = null
 
   constructor() {
     super()
-    this.prefs = { ...defaultPrefs, ...JSON.parse(localStorage.getItem('etude.prefs') ?? '{}') }
+    const stored: Partial<Prefs> & { midiSoundVersion?: number } = JSON.parse(localStorage.getItem('etude.prefs') ?? '{}')
+    const { midiSoundVersion, ...saved } = stored
+    // Older versions saved "off" even when the player had never chosen a MIDI sound setting.
+    const echo = midiSoundVersion === 1 ? saved.echo ?? defaultPrefs.echo : defaultPrefs.echo
+    this.prefs = { ...defaultPrefs, ...saved, echo }
     this.input.onNote((e) => this.onInput(e))
     this.input.onPedal((down) => {
-      if (this.prefs.echo) this.synth?.pedal(ECHO_CHANNEL, down)
+      this.sustained = down
+      if (this.active && this.prefs.echo) this.synth?.pedal(ECHO_CHANNEL, down)
     })
     this.input.onChange(() => this.emit('change', undefined))
     void this.input.enableMidi()
@@ -159,6 +175,14 @@ export class Session extends Emitter<Events> {
     }
     this.raf = requestAnimationFrame(tick)
     window.addEventListener('pagehide', () => this.flushPractice())
+  }
+
+  setStudioActive(active: boolean): void {
+    if (!active) {
+      this.input.releaseAll()
+      this.pause()
+    }
+    this.active = active
   }
 
   dispose(): void {
@@ -255,26 +279,75 @@ export class Session extends Emitter<Events> {
     })
   }
 
-  /** Starts audio; call from a click or key handler. */
-  async enableAudio(): Promise<void> {
-    this.synth ??= new Synth()
-    try {
-      await this.synth.ensure()
-    } catch (e) {
-      this.error = `Audio: ${(e as Error).message}`
-    }
-    this.applyPrograms()
+  /** Initializes the synth after a user gesture has unlocked the audio context. */
+  enableAudio(): Promise<boolean> {
+    if (this.audioReady) return Promise.resolve(true)
+    if (this.audioRequest) return this.audioRequest
+    this.audioError = null
+    this.audioRequest = this.prepareAudio().finally(() => {
+      this.audioRequest = null
+      this.emit('change', undefined)
+    })
     this.emit('change', undefined)
+    return this.audioRequest
+  }
+
+  private async prepareAudio(): Promise<boolean> {
+    try {
+      this.synth ??= new Synth()
+      await this.synth.ensure()
+      this.applyPrograms()
+      this.synth.pedal(ECHO_CHANNEL, this.prefs.echo && this.sustained)
+      for (const note of this.pendingSound.values()) {
+        if (note.source !== 'midi' || this.prefs.echo) this.synth.noteOn(ECHO_CHANNEL, note.pitch, note.velocity)
+      }
+      this.pendingSound.clear()
+      return true
+    } catch (error) {
+      this.audioError = (error as Error).message
+      return false
+    }
   }
 
   get audioReady(): boolean {
     return !!this.synth?.ready
   }
 
+  get audioLoading(): boolean {
+    return this.audioRequest !== null
+  }
+
+  get startingPlayback(): boolean {
+    return this.playbackRequest !== null
+  }
+
+  async useLocalInstrument(file?: File): Promise<void> {
+    if (this.instrumentLoading) return
+    this.instrumentError = null
+    this.instrumentLoading = true
+    this.emit('change', undefined)
+    try {
+      if (file) {
+        if (!(await this.enableAudio()) || !this.synth) throw new Error('Enable the studio audio before importing a SoundFont.')
+        const preset = await this.synth.importSoundFont(file)
+        this.instrument = { file: file.name, preset }
+      } else {
+        this.synth?.useBuiltInSound()
+        this.instrument = null
+      }
+      this.synth?.pedal(ECHO_CHANNEL, this.prefs.echo && this.sustained)
+    } catch (error) {
+      this.instrumentError = (error as Error).message
+    } finally {
+      this.instrumentLoading = false
+      this.emit('change', undefined)
+    }
+  }
+
   setPrefs(patch: Partial<Prefs>): void {
     const before = this.prefs
     this.prefs = { ...before, ...patch }
-    localStorage.setItem('etude.prefs', JSON.stringify(this.prefs))
+    localStorage.setItem('etude.prefs', JSON.stringify({ ...this.prefs, midiSoundVersion: 1 }))
     if (this.engine) {
       this.engine.configure({ ...this.engineTiming(), mode: this.prefs.mode, tempo: this.prefs.tempo, accompany: this.prefs.accompany, practise: this.practiseStaves() })
     }
@@ -282,6 +355,10 @@ export class Session extends Emitter<Events> {
       this.emit('rerender', undefined)
     }
     if (patch.mode !== undefined || patch.hands !== undefined || patch.accompany !== undefined) this.synth?.silence()
+    if (this.prefs.echo !== before.echo) {
+      this.synth?.silence()
+      this.synth?.pedal(ECHO_CHANNEL, this.prefs.echo && this.sustained)
+    }
     if (patch.tempo !== undefined || patch.hands !== undefined) this.rememberSettings()
     this.emit('change', undefined)
   }
@@ -305,7 +382,12 @@ export class Session extends Emitter<Events> {
     return part.staves
   }
 
+  private loadRequest: AbortController | null = null
+
   async load(piece: PieceEntry): Promise<void> {
+    this.loadRequest?.abort()
+    const request = new AbortController()
+    this.loadRequest = request
     this.pause()
     this.loading = true
     this.error = null
@@ -313,11 +395,9 @@ export class Session extends Emitter<Events> {
     try {
       const [tk, data] = await Promise.all([
         getToolkit(),
-        fetch(`/library/${piece.file}`).then((r) => {
-          if (!r.ok) throw new Error(`${r.status} ${r.statusText}`)
-          return r.arrayBuffer()
-        }),
+        fetchMedia('library/' + piece.file, request.signal).then((r) => r.arrayBuffer()),
       ])
+      if (request.signal.aborted) return
       if (!loadInto(tk, data, piece.file)) throw new Error('Verovio could not read this file')
       const score = buildScore(tk)
       if (!score.notes.length) throw new Error('No notes found in this score')
@@ -363,13 +443,15 @@ export class Session extends Emitter<Events> {
         },
       )
       this.applyPrograms()
-      localStorage.setItem('etude.lastPiece', piece.id)
     } catch (e) {
-      this.error = `Could not load ${piece.title}: ${(e as Error).message}`
+      if (!request.signal.aborted) this.error = `Could not load ${piece.title}: ${(e as Error).message}`
     } finally {
-      this.loading = false
-      this.emit('score', undefined)
-      this.emit('change', undefined)
+      if (this.loadRequest === request) {
+        this.loadRequest = null
+        this.loading = false
+        this.emit('score', undefined)
+        this.emit('change', undefined)
+      }
     }
   }
 
@@ -419,13 +501,19 @@ export class Session extends Emitter<Events> {
   }
 
   private onInput(e: NoteInput): void {
+    if (!this.active) return
     if (this.capture) {
       if (e.on) this.capture(e)
       return
     }
     if (e.on) {
-      if (e.source !== 'midi' && !this.audioReady) void this.enableAudio()
-      if (e.source !== 'midi' || this.prefs.echo) this.synth?.noteOn(ECHO_CHANNEL, e.pitch, e.velocity)
+      if (e.source !== 'midi' || this.prefs.echo) {
+        if (this.audioReady) this.synth?.noteOn(ECHO_CHANNEL, e.pitch, e.velocity)
+        else {
+          this.pendingSound.set(e.pitch, e)
+          if (e.source !== 'midi') void this.enableAudio()
+        }
+      }
       const wasRunning = this.engine?.running
       const judgement = this.engine?.noteOn(e.pitch, e.time) ?? 'ignored'
       if (judgement !== 'ignored') this.pendingNotes++
@@ -433,15 +521,29 @@ export class Session extends Emitter<Events> {
       this.held.set(e.pitch, judgement)
     } else {
       this.held.delete(e.pitch)
+      this.pendingSound.delete(e.pitch)
       if (e.source !== 'midi' || this.prefs.echo) this.synth?.noteOff(ECHO_CHANNEL, e.pitch)
     }
     this.emit('change', undefined)
   }
 
-  play(): void {
+  async play(): Promise<void> {
     const engine = this.engine
-    if (!engine || this.countIn) return
-    if (!this.audioReady) void this.enableAudio()
+    if (!engine || this.loading || this.countIn || this.startingPlayback) return
+    if (!this.audioReady && engine.settings.mode !== 'wait') {
+      const request = {}
+      this.playbackRequest = request
+      this.emit('change', undefined)
+      const ready = await this.enableAudio()
+      if (this.playbackRequest !== request) return
+      this.playbackRequest = null
+      if (!ready && engine.settings.mode === 'listen') {
+        this.emit('change', undefined)
+        return
+      }
+    } else if (!this.audioReady) {
+      void this.enableAudio()
+    }
     this.finishedStats = null
     if (engine.finished) engine.seek(engine.rangeStart())
     this.clickedUpTo = engine.position - 1
@@ -468,6 +570,8 @@ export class Session extends Emitter<Events> {
   }
 
   pause(): void {
+    this.playbackRequest = null
+    this.pendingSound.clear()
     this.countIn = null
     this.engine?.pause()
     this.synth?.silence()
@@ -475,8 +579,8 @@ export class Session extends Emitter<Events> {
   }
 
   toggle(): void {
-    if (this.engine?.running || this.countIn) this.pause()
-    else this.play()
+    if (this.engine?.running || this.countIn || this.startingPlayback) this.pause()
+    else void this.play()
   }
 
   seek(ms: number): void {
@@ -485,7 +589,7 @@ export class Session extends Emitter<Events> {
     this.pause()
     this.engine.seek(ms)
     this.finishedStats = null
-    if (wasRunning) this.play()
+    if (wasRunning) void this.play()
     this.emit('change', undefined)
   }
 

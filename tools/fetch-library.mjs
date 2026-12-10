@@ -5,8 +5,9 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+const root = fileURLToPath(new URL('..', import.meta.url));
 const sourcesDir = join(root, '.sources');
 const libraryDir = join(root, 'library');
 const only = (process.argv.find((a) => a.startsWith('--only=')) ?? '').slice(7).split(',').filter(Boolean);
@@ -112,10 +113,10 @@ function lieder() {
 // --- Soundfont: GeneralUser GS (S. Christian Collins), as shipped by SpessaSynth. Free to bundle; not for sale.
 function soundfont() {
   const { dir } = sparseClone('spessasynth', 'https://github.com/spessasus/SpessaSynth.git', ['/soundfonts/']);
-  const out = join(root, 'public', 'soundfonts');
+  const out = join(root, 'soundfonts');
   mkdirSync(out, { recursive: true });
   cpSync(join(dir, 'soundfonts', 'GeneralUserGS.sf3'), join(out, 'GeneralUserGS.sf3'));
-  console.log('soundfont: public/soundfonts/GeneralUserGS.sf3');
+  console.log('soundfont: soundfonts/GeneralUserGS.sf3');
 }
 
 const sources = { opentiles, lieder };

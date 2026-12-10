@@ -142,6 +142,7 @@ export function Library(props: {
           <input
             autoFocus
             type="search"
+            aria-label="Search pieces"
             placeholder="Search title, composer or collection"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -231,17 +232,19 @@ export function Library(props: {
             {shown.slice(0, 600).map((p) => {
               const pr = progress[p.id]
               return (
-                <li key={p.id} className={p.id === currentId ? 'current' : ''} onClick={() => onPick(p)}>
-                  <span className="title">{p.title}</span>
-                  <span className="composer">
-                    {p.composer}
-                    {p.collection ? <em> · {p.collection}</em> : null}
-                  </span>
-                  <span className="best">{pr ? (pr.best !== null ? `${pr.best}%` : 'started') : ''}</span>
-                  <span className="difficulty" title={p.difficulty ? `Difficulty ${p.difficulty} of 5` : 'Not rated'}>
-                    {p.difficulty ? '●'.repeat(p.difficulty) + '○'.repeat(5 - p.difficulty) : ''}
-                  </span>
-                  <span className="source">{p.source.replace(/ (catalogue|Corpus)$/, '')}</span>
+                <li key={p.id} className={p.id === currentId ? 'current' : ''}>
+                  <button className="piece-row" onClick={() => onPick(p)}>
+                    <span className="title">{p.title}</span>
+                    <span className="composer">
+                      {p.composer}
+                      {p.collection ? <em> · {p.collection}</em> : null}
+                    </span>
+                    <span className="best">{pr ? (pr.best !== null ? `${pr.best}%` : 'started') : ''}</span>
+                    <span className="difficulty" title={p.difficulty ? `Difficulty ${p.difficulty} of 5` : 'Not rated'}>
+                      {p.difficulty ? '●'.repeat(p.difficulty) + '○'.repeat(5 - p.difficulty) : ''}
+                    </span>
+                    <span className="source">{p.source.replace(/ (catalogue|Corpus)$/, '')}</span>
+                  </button>
                 </li>
               )
             })}

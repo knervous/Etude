@@ -1,49 +1,84 @@
 import { WorkletSynthesizer } from 'spessasynth_lib'
 import processorUrl from 'spessasynth_lib/dist/spessasynth_processor.min.js?url'
+import { fetchMedia } from '../media'
+import { studioAudioContext, unlockStudioAudio } from './context'
 
-const SOUNDFONT_URL = '/soundfonts/GeneralUserGS.sf3'
 /** Channel for the player's own notes when they are echoed through the app. */
 export const ECHO_CHANNEL = 15
 
 /** SoundFont synth (SpessaSynth in an AudioWorklet). Created lazily on the first user gesture. */
 export class Synth {
-  readonly ctx: AudioContext
+  readonly ctx = studioAudioContext()
   private synth: WorkletSynthesizer | null = null
+  private localSynth: WorkletSynthesizer | null = null
   private loading: Promise<void> | null = null
   private programs = new Map<number, number>()
-  error: string | null = null
-
-  constructor() {
-    this.ctx = new AudioContext({ latencyHint: 'interactive' })
-  }
 
   get ready(): boolean {
-    return this.synth !== null
+    return this.synth !== null && this.ctx.state === 'running'
   }
 
   /** Must run from a user gesture the first time, so the browser lets audio start. */
   async ensure(): Promise<void> {
-    if (this.ctx.state !== 'running') await this.ctx.resume()
+    await unlockStudioAudio()
     this.loading ??= (async () => {
+      let synth: WorkletSynthesizer | undefined
       try {
-        await this.ctx.audioWorklet.addModule(processorUrl)
-        const synth = new WorkletSynthesizer(this.ctx)
+        const [bank] = await Promise.all([
+          fetchMedia('soundfonts/GeneralUserGS.sf3').then((r) => r.arrayBuffer()),
+          this.ctx.audioWorklet.addModule(processorUrl),
+        ])
+        synth = new WorkletSynthesizer(this.ctx)
         synth.connect(this.ctx.destination)
-        const bank = await fetch(SOUNDFONT_URL).then((r) => {
-          if (!r.ok) throw new Error(`soundfont ${r.status}: run npm run library:fetch`)
-          return r.arrayBuffer()
-        })
         await synth.soundBankManager.addSoundBank(bank, 'main')
         await synth.isReady
         this.synth = synth
         for (const [ch, program] of this.programs) synth.programChange(ch, program)
       } catch (e) {
-        this.error = (e as Error).message
+        synth?.destroy()
         this.loading = null
         throw e
       }
     })()
     return this.loading
+  }
+
+  /** Use the chosen SoundFont for notes and retain the built-in bank for clicks. */
+  async importSoundFont(file: File): Promise<string> {
+    const header = new Uint8Array(await file.slice(0, 12).arrayBuffer())
+    const ascii = (start: number) => String.fromCharCode(...header.subarray(start, start + 4))
+    if (!/\.sf[23]$/i.test(file.name) || ascii(0) !== 'RIFF' || ascii(8) !== 'sfbk') {
+      throw new Error('Choose a SoundFont file ending in .sf2 or .sf3.')
+    }
+
+    const buffer = await file.arrayBuffer()
+    const next = new WorkletSynthesizer(this.ctx)
+    try {
+      next.connect(this.ctx.destination)
+      await next.soundBankManager.addSoundBank(buffer, 'local')
+      await next.isReady
+      const melodic = next.presetList.filter((patch) => !patch.isDrum)
+      const preset = melodic.find((patch) => patch.program === 0 && patch.bankMSB === 0 && patch.bankLSB === 0) ?? melodic[0]
+      if (!preset) throw new Error('This SoundFont has no melodic presets.')
+      for (let channel = 0; channel < 16; channel++) {
+        if (channel === 9) continue
+        next.controllerChange(channel, 0, preset.bankMSB)
+        next.controllerChange(channel, 32, preset.bankLSB)
+        next.programChange(channel, preset.program)
+      }
+      this.useBuiltInSound()
+      this.localSynth = next
+      return preset.name || file.name
+    } catch (error) {
+      next.destroy()
+      throw error
+    }
+  }
+
+  useBuiltInSound(): void {
+    this.silence()
+    this.localSynth?.destroy()
+    this.localSynth = null
   }
 
   program(channel: number, program: number): void {
@@ -52,7 +87,7 @@ export class Synth {
   }
 
   noteOn(channel: number, pitch: number, velocity: number, durMs?: number): void {
-    const s = this.synth
+    const s = this.localSynth ?? this.synth
     if (!s) return
     s.noteOn(channel, pitch, velocity)
     if (durMs !== undefined) s.noteOff(channel, pitch, { time: this.ctx.currentTime + Math.max(durMs, 30) / 1000 })
@@ -68,12 +103,14 @@ export class Synth {
   }
 
   noteOff(channel: number, pitch: number): void {
-    this.synth?.noteOff(channel, pitch)
+    const synth = this.localSynth ?? this.synth
+    synth?.noteOff(channel, pitch)
   }
 
   /** Sustain pedal (CC64). */
   pedal(channel: number, down: boolean): void {
-    this.synth?.controllerChange(channel, 64 as never, down ? 127 : 0)
+    const synth = this.localSynth ?? this.synth
+    synth?.controllerChange(channel, 64, down ? 127 : 0)
   }
 
   /** performance.now() time at which a sound scheduled for AudioContext time `at` reaches the speakers. */
@@ -87,6 +124,7 @@ export class Synth {
 
   silence(): void {
     this.synth?.stopAll(true)
+    this.localSynth?.stopAll(true)
   }
 }
 

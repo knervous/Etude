@@ -146,6 +146,7 @@ export function LoopChip({ session }: { session: Session }) {
 }
 
 export function SettingsPanel({ session, onCalibrate }: { session: Session; onCalibrate: () => void }) {
+  const soundFont = useRef<HTMLInputElement>(null)
   const { prefs, input } = session
   const set = (patch: Partial<Prefs>) => session.setPrefs(patch)
   const midiText = {
@@ -226,6 +227,26 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
         <Switch checked={prefs.echo} onChange={(echo) => set({ echo })} hint="Leave off if your piano makes its own sound.">
           Sound my keyboard through the app
         </Switch>
+        <div className="instrument-picker">
+          <strong>{session.instrument?.preset ?? 'Built-in piano'}</strong>
+          <p className="muted small">{session.instrument?.file ?? 'Import a local .sf2 or .sf3 instrument.'}</p>
+          <input ref={soundFont} type="file" accept=".sf2,.sf3" aria-label="SoundFont file" hidden onChange={(event) => {
+            const file = event.currentTarget.files?.[0]
+            event.currentTarget.value = ''
+            if (file) void session.useLocalInstrument(file)
+          }} />
+          <div className="instrument-actions">
+            <button type="button" className="chip" disabled={session.instrumentLoading} onClick={() => soundFont.current?.click()}>
+              {session.instrumentLoading ? 'Loading instrument…' : 'Import SoundFont'}
+            </button>
+            {session.instrument && (
+              <button type="button" className="chip" disabled={session.instrumentLoading} onClick={() => void session.useLocalInstrument()}>
+                Use built-in piano
+              </button>
+            )}
+          </div>
+          {session.instrumentError && <p className="small instrument-error" role="alert">{session.instrumentError}</p>}
+        </div>
       </section>
       <section>
         <h4>Keyboard</h4>
