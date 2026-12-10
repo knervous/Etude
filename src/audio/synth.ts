@@ -7,6 +7,11 @@ import type { CmajorPiano } from './cmajorPiano'
 /** Channel for the player's own notes when they are echoed through the app. */
 export const ECHO_CHANNEL = 15
 
+/** The concert grand: Salamander Grand Piano, reduced by tools/build-grand-sf3.mjs. Its presets are the GM pianos 0 and 1. */
+const GRAND_BANK = 'soundfonts/SalamanderGrand.sf3'
+/** Download size of the concert grand, for the settings. */
+export const GRAND_SIZE = '~18 MB'
+
 /** SoundFont synth (SpessaSynth in an AudioWorklet). Created lazily on the first user gesture. */
 export class Synth {
   readonly ctx = studioAudioContext()
@@ -15,9 +20,18 @@ export class Synth {
   private cmajorPiano: CmajorPiano | null = null
   private loading: Promise<void> | null = null
   private programs = new Map<number, number>()
+  /** Sustain by channel, sent again when a bank change resets the channels. */
+  private pedals = new Map<number, boolean>()
+  private grandLoaded = false
+  private grandOn = false
 
   get ready(): boolean {
     return this.synth !== null && this.ctx.state === 'running'
+  }
+
+  /** The concert grand has been downloaded on this page. */
+  get hasGrand(): boolean {
+    return this.grandLoaded
   }
 
   /** Must run from a user gesture the first time, so the browser lets audio start. */
@@ -82,6 +96,62 @@ export class Synth {
     if (this.localSynth instanceof WorkletSynthesizer) this.localSynth.destroy()
     else this.localSynth?.disconnect()
     this.localSynth = null
+    if (this.grandOn) this.playGrand(false)
+  }
+
+  /**
+   * Plays the pianos (programs 0 and 1) with the concert grand on the built-in synth, so the other parts and the
+   * clicks keep GeneralUser and the pedal and programs work as before. Downloaded once per page.
+   */
+  async useGrandPiano(onProgress?: (share: number) => void): Promise<void> {
+    await this.ensure()
+    const synth = this.synth
+    if (!synth) throw new Error('The studio audio is not ready.')
+    const first = !this.grandLoaded
+    if (first) {
+      const bank = await readAll(await fetchMedia(GRAND_BANK), onProgress)
+      await synth.soundBankManager.addSoundBank(bank, 'grand')
+      this.grandLoaded = true
+    }
+    this.useBuiltInSound()
+    this.playGrand(true)
+    if (first) await this.warmGrand(synth)
+  }
+
+  /**
+   * Decoding a compressed sample the first time it plays stalls the audio for tens of milliseconds, so the grand's
+   * middle layers (velocities 40 to 116, which include the 62 and 80 of playback) are decoded now on a silenced
+   * channel, while nothing plays. The softest and loudest layers still decode on first use. Channel 14 only
+   * carries the fourteenth part of a score.
+   */
+  private async warmGrand(synth: WorkletSynthesizer): Promise<void> {
+    const channel = 14
+    synth.controllerChange(channel, 7, 0)
+    synth.programChange(channel, 0)
+    for (const velocity of [50, 68, 86, 106]) {
+      for (let key = 21; key <= 108; key++) synth.noteOn(channel, key, velocity)
+      synth.controllerChange(channel, 120, 0)
+    }
+    synth.controllerChange(channel, 7, 100)
+    synth.programChange(channel, this.programs.get(channel) ?? 0)
+    // The core answers once it has worked through the notes above.
+    await synth.getSnapshot()
+  }
+
+  /** Puts the concert grand's presets over GeneralUser's, or back under them. Both reset the channels. */
+  private playGrand(on: boolean): void {
+    const synth = this.synth
+    if (!synth || !this.grandLoaded) return
+    synth.soundBankManager.priorityOrder = on ? ['grand', 'main'] : ['main', 'grand']
+    this.grandOn = on
+    this.restoreChannels()
+  }
+
+  private restoreChannels(): void {
+    const synth = this.synth
+    if (!synth) return
+    for (const [ch, program] of this.programs) synth.programChange(ch, program)
+    for (const [ch, down] of this.pedals) if (down) synth.controllerChange(ch, 64, 127)
   }
 
   async useCmajorPiano(): Promise<void> {
@@ -123,6 +193,7 @@ export class Synth {
 
   /** Sustain pedal (CC64). */
   pedal(channel: number, down: boolean): void {
+    this.pedals.set(channel, down)
     const synth = this.localSynth ?? this.synth
     synth?.controllerChange(channel, 64, down ? 127 : 0)
   }
@@ -140,6 +211,23 @@ export class Synth {
     this.synth?.stopAll(true)
     this.localSynth?.stopAll(true)
   }
+}
+
+/** The whole body of a download, reporting the share received when the size is known. */
+async function readAll(response: Response, onProgress?: (share: number) => void): Promise<ArrayBuffer> {
+  const total = Number(response.headers.get('Content-Length'))
+  if (!onProgress || !response.body || !total) return response.arrayBuffer()
+  const reader = response.body.getReader()
+  const chunks: Uint8Array<ArrayBuffer>[] = []
+  let received = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    chunks.push(value)
+    received += value.length
+    onProgress(Math.min(received / total, 1))
+  }
+  return new Blob(chunks).arrayBuffer()
 }
 
 /** One MIDI channel per part, skipping the GM drum channel and the echo channel. */

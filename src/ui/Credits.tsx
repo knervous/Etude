@@ -10,8 +10,9 @@ export function Credits() {
         <p>Cover photograph by A Goddard, cropped for Étude. <a href="https://www.pexels.com/photo/high-angle-shot-of-a-piano-s-keys-7196914/">Original photo</a> · <a href="https://www.pexels.com/license/">Pexels license</a></p>
         <p>Public-domain and CC0 scores from the <a href="https://github.com/KunalGehlot/OpenTiles/tree/main/catalogue">OpenTiles score catalog</a> and <a href="https://github.com/OpenScore/Lieder">OpenScore Lieder</a>. Individual sources and contributors are listed under <strong>Score credits</strong> in the studio.</p>
         <p>GeneralUser GS by <a href="https://www.schristiancollins.com/generaluser.php">S. Christian Collins</a>, using the compressed SoundFont distributed by <a href="https://github.com/spessasus/SpessaSynth">SpessaSynth</a>.</p>
+        <p>Concert grand: <a href="https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html">Salamander Grand Piano</a> by Alexander Holm (<a href="https://creativecommons.org/licenses/by/3.0/">CC-BY 3.0</a>), from the FreePats SoundFont, reduced and compressed for Étude.</p>
         <p>Notation engraved with <a href="https://www.verovio.org/">Verovio</a> by RISM Digital Center and contributors. <a href="https://github.com/rism-digital/verovio/tree/version-6.4.1">Verovio 6.4.1 source</a></p>
-        <p>“<a href="https://skfb.ly/pGyDE">Anatomically Accurate Rigged Hand Model for XR</a>” by Do_Neuroscience is licensed under <a href="http://creativecommons.org/licenses/by-nc/4.0/">Creative Commons Attribution-NonCommercial</a>. The hands are drawn with <a href="https://threejs.org/">three.js</a>.</p>
+        <p>The 3D keyboard and hands are drawn with <a href="https://threejs.org/">three.js</a>.</p>
         {import.meta.env.DEV && <p>Local Cmajor Piano example by <a href="https://cmajor.dev/docs/Examples/Piano/">Cmajor Software Ltd</a>, with samples recorded by Philip Meehan. <a href="https://github.com/cmajor-lang/cmajor/blob/main/LICENSE.md">Cmajor licensing</a></p>}
         <p><a href={notices}>Third-party license notices</a></p>
       </div>

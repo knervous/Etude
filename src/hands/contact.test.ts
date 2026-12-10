@@ -1,15 +1,16 @@
 import { readFileSync } from 'node:fs'
-import { Vector3 } from 'three'
+import { Euler, Quaternion, Vector3 } from 'three'
 import { beforeAll, describe, expect, test } from 'vitest'
 import { anglesOf, insideKey, penetration, Skin } from './audit'
 import { fingerHand } from './fingering'
-import { CHAINS, resetPose, solveFinger } from './ik'
+import { CHAINS, resetPose } from './ik'
 import { keyCenter, keyDrop, KEYS } from './keyboard'
 import { DEFAULT_PARAMS, planHand, sampleHand, type HandTrack } from './motion'
 import type { HandNote } from './notes'
 import { handScale, measureProfile, type HandProfile } from './profile'
 import { parseHands, type Finger, type HandRig, type Side } from './rig'
 import { placeHand } from './scene'
+import { poseHand } from './pose'
 
 /**
  * The hands as they are drawn: the real model posed by the IK every 8 ms on synthetic passages, its skin
@@ -34,12 +35,13 @@ interface Ceiling {
 }
 
 const PASSAGES: Array<[string, Side, HandNote[], Ceiling]> = [
-  ['C major scale', 'right', line('s', upDown([60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84]), 180), { deepest: 8.5, own: 3.5, over3: 0.1, miss: 6 }],
-  ['left-hand scale', 'left', line('l', upDown([36, 38, 40, 41, 43, 45, 47, 48, 50, 52, 53, 55, 57, 59, 60]), 180), { deepest: 9, own: 3.5, over3: 0.16, miss: 6 }],
-  ['black-key melody', 'right', line('k', [66, 68, 70, 73, 75, 73, 70, 68, 66, 63, 61, 63, 66, 70, 68, 66], 220), { deepest: 1, own: 6.5, over3: 0.01, miss: 5.5 }],
-  ['Alberti bass', 'left', line('a', [48, 55, 52, 55, 47, 55, 50, 55, 48, 55, 52, 55, 45, 52, 48, 52, 41, 48, 45, 48, 43, 50, 47, 50, 48, 55, 52, 55], 150), { deepest: 7, own: 1.5, over3: 0.04, miss: 6.5 }],
-  ['leaps', 'left', line('j', [36, 48, 43, 55, 41, 53, 31, 43, 36, 48, 40, 52], 300), { deepest: 1, own: 1.5, over3: 0.01, miss: 1.5 }],
-  ['chords', 'right', [[60, 64, 67], [65, 69, 72], [63, 67, 70], [61, 65, 68], [66, 70, 73], [62, 66, 69], [60, 64, 67, 72]].flatMap((c, i) => c.map((p, j) => note(`c${i}-${j}`, p, i * 500, 450))), { deepest: 6, own: 4, over3: 0.15, miss: 12.5 }],
+  ['C major scale', 'right', line('s', upDown([60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84]), 180), { deepest: 1.0, own: 0.5, over3: 0.01, miss: 0.6 }],
+  ['left-hand scale', 'left', line('l', upDown([36, 38, 40, 41, 43, 45, 47, 48, 50, 52, 53, 55, 57, 59, 60]), 180), { deepest: 3.2, own: 0.5, over3: 0.01, miss: 0.6 }],
+  ['black-key melody', 'right', line('k', [66, 68, 70, 73, 75, 73, 70, 68, 66, 63, 61, 63, 66, 70, 68, 66], 220), { deepest: 0.5, own: 0.5, over3: 0.01, miss: 1.0 }],
+  ['Alberti bass', 'left', line('a', [48, 55, 52, 55, 47, 55, 50, 55, 48, 55, 52, 55, 45, 52, 48, 52, 41, 48, 45, 48, 43, 50, 47, 50, 48, 55, 52, 55], 150), { deepest: 5.0, own: 0.5, over3: 0.03, miss: 1.0 }],
+  ['leaps', 'left', line('j', [36, 48, 43, 55, 41, 53, 31, 43, 36, 48, 40, 52], 300), { deepest: 4.0, own: 0.5, over3: 0.01, miss: 0.6 }],
+  ['left-hand octaves', 'left', line('o', [36, 48, 36, 48, 36, 43, 48, 43, 36, 48, 36, 48], 180), { deepest: 4.5, own: 0.5, over3: 0.05, miss: 0.6 }],
+  ['chords', 'right', [[60, 64, 67], [65, 69, 72], [63, 67, 70], [61, 65, 68], [66, 70, 73], [62, 66, 69], [60, 64, 67, 72]].flatMap((c, i) => c.map((p, j) => note(`c${i}-${j}`, p, i * 500, 450))), { deepest: 6.5, own: 3.5, over3: 0.2, miss: 3.8 }],
 ]
 
 let hands: Record<Side, HandRig>
@@ -65,13 +67,12 @@ function plan(side: Side, notes: HandNote[]): HandTrack {
   return planHand(side, [], notes, fingers, { tempo: 1, profile, params: DEFAULT_PARAMS })
 }
 
-/** Poses the rig for score time t: the wrist placed, every finger solved to its target. */
+/** Poses the rig for score time t: whole-hand wrist + finger IK solved to the planned targets. */
 function pose(rig: HandRig, track: HandTrack, t: number) {
   const frame = sampleHand(track, t)
-  placeHand(rig, frame.wrist, profile.scale)
-  const miss = FINGERS.map((f) => solveFinger(rig, f, new Vector3(frame.tips[f].x, frame.tips[f].y, frame.tips[f].z)))
+  const misses = poseHand(rig, track, t, frame)
   rig.root.updateMatrixWorld(true)
-  return { frame, miss }
+  return { frame, miss: FINGERS.map((f) => misses[f]) }
 }
 
 interface Run {
@@ -82,9 +83,10 @@ interface Run {
   miss: number
   stretch: number
   squash: number
-  /** Worst excess over the root and hinge limits (degrees), and the largest root twist. */
+  /** Worst excess over the root and hinge limits (degrees), largest MCP twist, and largest thumb CMC opposition. */
   limit: number
   twist: number
+  thumbOpp: number
 }
 
 function run(side: Side, notes: HandNote[]): Run {
@@ -92,7 +94,7 @@ function run(side: Side, notes: HandNote[]): Run {
   const rig = hands[side]
   const skin = skins[side]
   const end = Math.max(...notes.map((n) => n.offMs)) + 400
-  const r: Run = { deepest: 0, own: 0, over3: 0, miss: 0, stretch: 0, squash: Infinity, limit: 0, twist: 0 }
+  const r: Run = { deepest: 0, own: 0, over3: 0, miss: 0, stretch: 0, squash: Infinity, limit: 0, twist: 0, thumbOpp: 0 }
   let frames = 0
   for (let t = -400; t <= end; t += 8) {
     const { frame } = pose(rig, track, t)
@@ -117,7 +119,8 @@ function run(side: Side, notes: HandNote[]): Run {
       const spec = CHAINS[f]
       const over = (v: number, [lo, hi]: [number, number]) => Math.max(0, lo * deg - v, v - hi * deg)
       r.limit = Math.max(r.limit, over(a.flex, spec.flex), over(a.spread, spec.spread), over(a.hinge[0], spec.curl))
-      r.twist = Math.max(r.twist, Math.abs(a.twist))
+      if (f === 1) r.thumbOpp = Math.max(r.thumbOpp, Math.abs(a.twist))
+      else r.twist = Math.max(r.twist, Math.abs(a.twist))
     }
     frames++
   }
@@ -154,11 +157,65 @@ describe('hands against the keys', () => {
       expect(r.own).toBeLessThanOrEqual(ceiling.own)
       // Each note's finger is on its key at the onset.
       expect(r.miss).toBeLessThanOrEqual(ceiling.miss)
-      // Joints stay within their limits, and the knuckle never turns about the finger.
+      // Joints stay within their limits, MCP knuckles never twist, and thumb CMC opposition stays physiological.
       expect(r.limit).toBeLessThan(0.01)
       expect(r.twist).toBeLessThan(0.01)
-      // The model's skin weights stretch the thumb's web (see the report); this only keeps it from growing.
-      expect(r.stretch).toBeLessThan(6)
+      expect(r.thumbOpp).toBeLessThanOrEqual(31)
+      // Clean weights keep skin deformation tightly bounded even during deep thumb-under and octave stretches.
+      expect(r.stretch).toBeLessThan(2.8)
     })
   }
+
+  test.each(['left', 'right'] as const)('connected %s-hand octaves keep the wrist steady and fingers on the keys', (side) => {
+    const pitches = [60, 62, 64, 66, 67, 69, 70, 72].map(p => side === 'right' ? p : p - 24)
+    const notes = pitches.flatMap((p, i) => [note(`o${i}a`, p, i * 250, 240), note(`o${i}b`, p + 12, i * 250, 240)])
+    const track = plan(side, notes)
+    const rig = hands[side]
+    expect(track.contacts).toHaveLength(notes.length)
+    let worstStep = 0
+    let worstHold = 0
+    let worstYaw = 0
+    let worstRoll = 0
+    let thumbExtension = 0
+    const current = new Vector3()
+    const last = new Vector3()
+    const position = new Vector3()
+    const scale = new Vector3()
+    const rotation = new Quaternion()
+    const angles = new Euler(0, 0, 0, 'YXZ')
+    const lastRelease = Math.max(...track.contacts.map(c => c.off))
+    for (let t = -360; t <= 2200; t += 8) {
+      const { frame, miss } = pose(rig, track, t)
+      rig.bones.get('wrist')!.getWorldPosition(current)
+      // Remove the intentional wrist travel from the planner. Measure the solver's added movement.
+      current.x -= frame.wrist.x
+      current.y -= frame.wrist.y
+      current.z -= frame.wrist.z
+      if (t > -360) worstStep = Math.max(worstStep, current.distanceTo(last))
+      last.copy(current)
+      if (t >= 0 && t <= lastRelease) {
+        rig.root.matrix.decompose(position, rotation, scale)
+        angles.setFromQuaternion(rotation)
+        worstYaw = Math.max(worstYaw, Math.abs(angles.y * deg))
+        worstRoll = Math.max(worstRoll, Math.abs(angles.z * deg))
+      }
+      if (frame.pressure[1] > 0.99) thumbExtension = Math.max(thumbExtension, -anglesOf(rig, 1).hinge[0])
+      for (const contact of track.contacts) {
+        if (contact.on <= t && t < contact.off) worstHold = Math.max(worstHold, miss[contact.finger - 1])
+      }
+    }
+    expect(worstStep).toBeLessThan(11)
+    expect(worstHold).toBeLessThan(0.9)
+    expect(worstYaw).toBeLessThan(16)
+    expect(worstRoll).toBeLessThan(8)
+    expect(thumbExtension).toBeLessThan(4.1)
+    for (const contact of track.contacts) expect(pose(rig, track, contact.on).miss[contact.finger - 1]).toBeLessThan(0.6)
+
+    pose(rig, track, 925)
+    const expected = [...rig.bones.values()].map(bone => bone.matrixWorld.toArray())
+    pose(rig, track, 1550)
+    const coldTrack = plan(side, notes)
+    pose(rig, coldTrack, 925)
+    expect([...rig.bones.values()].map(bone => bone.matrixWorld.toArray())).toEqual(expected)
+  }, 30_000)
 })

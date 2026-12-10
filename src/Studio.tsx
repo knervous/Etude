@@ -3,8 +3,10 @@ import { featuredId, fetchMedia } from './media'
 import { learningPaths } from './learningPaths'
 import type { Mode } from './practice/engine'
 import { Session, type Hands, type PieceEntry, type Prefs, type Summary } from './session'
+import { isLocalId, scoreFileProblem } from './score/scoreFile'
 import { barShort } from './score/types'
 import { BarStrip } from './ui/BarStrip'
+import { PedalLight } from './ui/PedalLight'
 import { Scrubber } from './ui/Scrubber'
 import { Calibration } from './ui/Calibration'
 import { LoopChip, MetronomeToggle, Segmented, SettingsPanel, TempoControl } from './ui/Controls'
@@ -15,6 +17,7 @@ import { RollView } from './ui/RollView'
 import { PaneDivider, PipWindow, StaffPane } from './ui/Layout'
 import { lowerPaneOf, PANE_NAMES, zoomBy } from './ui/layoutPrefs'
 import { SummaryPanel } from './ui/Summary'
+import { FileDrop } from './ui/OpenFile'
 
 // three.js and the hand model load only when the hands view is first opened.
 const HandsView = lazy(() => import('./ui/HandsView'))
@@ -47,7 +50,20 @@ const MODE_HINT: Record<Mode, string> = {
   listen: 'Press Space to listen. Follow the cursor and read ahead.',
 }
 
-export default function Studio({ browse, mode, initialPath, onHome }: { browse: boolean; mode?: Mode; initialPath?: string; onHome: () => void }) {
+/** Opens a file of the player's own: read in the page and never uploaded. */
+function readScoreFile(session: Session, file: File, failed: (message: string) => void) {
+  void file.arrayBuffer().then((data) => session.loadFile(data, file.name), () => failed(`Could not read ${file.name}.`))
+}
+
+export default function Studio({ browse, mode, initialPath, file, pieceId, onHome }: {
+  browse: boolean
+  mode?: Mode
+  initialPath?: string
+  file?: File
+  /** A piece to open instead of the featured one (from the home page's history). */
+  pieceId?: string
+  onHome: () => void
+}) {
   const session = getSession()
   useEffect(() => {
     if (mode) session.setPrefs({ mode })
@@ -63,7 +79,27 @@ export default function Studio({ browse, mode, initialPath, onHome }: { browse: 
   const [attempt, retryIndex] = useReducer((n: number) => n + 1, 0)
   const [shownSummary, setShownSummary] = useState<Summary | null>(null)
   const [calibrating, setCalibrating] = useState(false)
+  const [fileNotice, setFileNotice] = useState<string | null>(null)
+  // Once the player opens a file of their own, the featured piece no longer loads over it.
+  const ownFile = useRef(!!file)
   const stageRef = useRef<HTMLElement>(null)
+
+  // A score from the player's computer, dropped or picked in the studio.
+  const openFile = (f: File) => {
+    const problem = scoreFileProblem(f.name, f.size)
+    // The newest file's message replaces an older one.
+    if (session.error) session.dismissError()
+    setFileNotice(problem)
+    if (problem) return
+    ownFile.current = true
+    setLibraryOpen(false)
+    setPathId(null)
+    readScoreFile(session, f, setFileNotice)
+  }
+  // One chosen on the home page opens with the studio (the home page has already checked it).
+  useEffect(() => {
+    if (file) readScoreFile(session, file, setFileNotice)
+  }, [session, file])
   // Results never pop up at the end of a piece: the player decides when they are done (Finish).
   // A learning-path lesson tracks practice while it is open.
   useEffect(() => session.setLesson(pathId !== null), [session, pathId])
@@ -81,13 +117,14 @@ export default function Studio({ browse, mode, initialPath, onHome }: { browse: 
       .then((data: { pieces: PieceEntry[] }) => {
         if (abort.signal.aborted) return
         setPieces(data.pieces)
-        const start = data.pieces.find((p) => p.id === featuredId)
+        // The piece asked for, or Grunewald when there is none (or it has left the library).
+        const start = (pieceId ? data.pieces.find((p) => p.id === pieceId) : undefined) ?? data.pieces.find((p) => p.id === featuredId)
         if (!start) throw new Error('Grunewald is unavailable in the library.')
-        if (session.piece?.id !== start.id || session.loading) void session.load(start)
+        if (!ownFile.current && (session.piece?.id !== start.id || session.loading)) void session.load(start)
       })
       .catch((e: Error) => { if (!abort.signal.aborted) setIndexError(e.message) })
     return () => abort.abort()
-  }, [session, attempt])
+  }, [session, attempt, pieceId])
 
   const { prefs, score, engine, piece } = session
   const set = (patch: Partial<Prefs>) => session.setPrefs(patch)
@@ -176,8 +213,8 @@ export default function Studio({ browse, mode, initialPath, onHome }: { browse: 
   const kind3d = prefs.view === 'hands' ? 'hands' : flat ? null : rollView ? 'roll' : prefs.view === 'keys' ? 'keys' : null
   const lowerPane = kind3d
     ? (
-      <Suspense key="lower" fallback={<div className="hands-view loading" role="status">Loading 3D keyboard…</div>}>
-        <HandsView session={session} kind={kind3d} />
+      <Suspense key="lower" fallback={<div className="hands-view"><div className="view3d-busy" role="status"><span><i aria-hidden />Loading the 3D keyboard…</span></div></div>}>
+        <HandsView key={kind3d} session={session} kind={kind3d} />
       </Suspense>
     )
     : rollView ? <RollView key="lower" session={session} />
@@ -191,7 +228,7 @@ export default function Studio({ browse, mode, initialPath, onHome }: { browse: 
           <span className="lib-icon"><LibraryIcon /></span>
           <span className="piece">
             <strong>{piece?.title ?? (session.loading ? 'Loading…' : 'Choose a piece')}</strong>
-            {piece && <small>{piece.composer}{piece.collection ? ` · ${piece.collection}` : ''}</small>}
+            {piece && <small>{piece.composer || (isLocalId(piece.id) ? piece.source : '')}{piece.collection ? ` · ${piece.collection}` : ''}</small>}
           </span>
         </button>
 
@@ -281,10 +318,15 @@ export default function Studio({ browse, mode, initialPath, onHome }: { browse: 
             {session.audioError ? 'Retry piano sound' : 'Enable sound'}
           </button>
         )}
-        {!engine && !indexError && !session.error && <div className="banner hint" role="status">Opening the score…</div>}
+        {!engine && !indexError && !session.error && !fileNotice && <div className="banner hint" role="status">Opening the score…</div>}
         {(indexError || session.error) && <div className="banner error" role="alert">
           {indexError ?? session.error}
           {indexError && <button onClick={() => { setIndexError(null); retryIndex() }}>Retry</button>}
+          {/* When a piece fails to load, the one before it stays open and the message can be put away. */}
+          {!indexError && engine && <button onClick={() => session.dismissError()}>Dismiss</button>}
+        </div>}
+        {fileNotice && !indexError && !session.error && <div className="banner error" role="alert">
+          {fileNotice} <button onClick={() => setFileNotice(null)}>Dismiss</button>
         </div>}
         {session.audioError && !indexError && !session.error && (
           <div className="banner audio-error" role="alert">Piano sound unavailable. {session.audioError}</div>
@@ -304,6 +346,7 @@ export default function Studio({ browse, mode, initialPath, onHome }: { browse: 
       <footer className="statusbar">
         <span className="bar">Bar {label(measure)} <small>/ {score?.measures.length ?? 0}</small></span>
         {engine?.waiting && <span className="waiting">Waiting for you</span>}
+        <PedalLight session={session} />
         {session.tracking && <span className="tracking" title={session.lesson ? 'This lesson records your practice' : 'Recording runs and practice time (Settings → Practice)'}>● Tracking</span>}
         {stats && session.tracking && prefs.mode !== 'listen' && (
           <span className="stats">
@@ -326,7 +369,9 @@ export default function Studio({ browse, mode, initialPath, onHome }: { browse: 
             <strong>{piece.title}</strong>
             <span>{piece.composer || 'Composer unknown'}</span>
             {piece.credit && <span>{[...new Set(piece.credit.split('; '))].join('; ')}</span>}
-            <a className="credit" href={piece.sourceUrl} target="_blank" rel="noreferrer">{piece.source} · {piece.licence}</a>
+            {isLocalId(piece.id)
+              ? <span>{piece.source} · {piece.file}</span>
+              : <a className="credit" href={piece.sourceUrl} target="_blank" rel="noreferrer">{piece.source} · {piece.licence}</a>}
           </div>
         </details>}
       </footer>
@@ -347,11 +392,14 @@ export default function Studio({ browse, mode, initialPath, onHome }: { browse: 
           onClose={() => setLibraryOpen(false)}
           onPick={(p, options) => {
             setLibraryOpen(false)
+            setFileNotice(null)
             setPathId(options?.pathId ?? null)
             void session.load(p, options)
           }}
+          onFile={openFile}
         />
       )}
+      <FileDrop onFile={openFile} />
     </div>
   )
 }

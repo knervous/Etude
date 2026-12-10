@@ -54,6 +54,13 @@ export interface Beat {
   number: number
 }
 
+/** A stretch of score time with the sustain pedal down, as marked, for one part. */
+export interface PedalSpan {
+  part: number
+  onMs: number
+  offMs: number
+}
+
 /** Every instant at which some note starts, with the ids that start there (all staves). */
 export interface Onset {
   onMs: number
@@ -76,6 +83,8 @@ export interface Score {
   bpm: number
   /** Metronome beats: quarter notes in simple time, dotted quarters in 6/8, 9/8 and 12/8. */
   beats: Beat[]
+  /** Sustain pedal as marked (Ped. … ✱), sorted by onMs. A change ends one span where the next begins. */
+  pedal: PedalSpan[]
   minPitch: number
   maxPitch: number
 }

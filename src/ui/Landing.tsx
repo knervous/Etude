@@ -4,9 +4,12 @@ import cover from '../../public/grunewald.webp'
 import featured from '../featured.json'
 import { accessExpired, recordingUrl } from '../media'
 import { ProgressStore, dayKey } from '../progress/store'
-import { LibraryIcon, PauseIcon, PlayIcon } from './icons'
+import { scoreFileProblem } from '../score/scoreFile'
+import { LibraryIcon, OpenFileIcon, PauseIcon, PlayIcon } from './icons'
 import { PathCards, PracticeRoutine } from './LearningPaths'
 import { Credits } from './Credits'
+import { FileDrop, OpenFileButton } from './OpenFile'
+import { LastPlayed } from './LastPlayed'
 
 interface AccessState {
   authorized: boolean
@@ -59,10 +62,13 @@ function clock(seconds: number) {
   return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0')
 }
 
-export function Landing({ onPractice, onLibrary, onPath }: {
+export function Landing({ onPractice, onLibrary, onPath, onFile, onPiece }: {
   onPractice: () => void
   onLibrary: () => void
   onPath: (pathId: string) => void
+  onFile: (file: File) => void
+  /** Opens a piece from the history. */
+  onPiece: (id: string) => void
 }) {
   const challenge = useRef<HTMLDivElement>(null)
   const player = useRef<HTMLAudioElement>(null)
@@ -75,6 +81,16 @@ export function Landing({ onPractice, onLibrary, onPath }: {
   const [duration, setDuration] = useState(0)
   const [progress] = useState(() => new ProgressStore())
   const [today] = useState(() => dayKey(Date.now()))
+  const [fileError, setFileError] = useState('')
+
+  // A score of the player's own opens in the studio; one Étude cannot read is turned away here.
+  function openFile(file: File) {
+    const problem = scoreFileProblem(file.name, file.size)
+    setFileError(problem ?? '')
+    if (problem) return
+    player.current?.pause()
+    onFile(file)
+  }
 
   useEffect(() => {
     const abort = new AbortController()
@@ -150,12 +166,23 @@ export function Landing({ onPractice, onLibrary, onPath }: {
       <header className="landing-nav landing-width">
         <div className="landing-brand"><span className="brand-mark" aria-hidden="true">𝄞</span> Étude</div>
         <nav aria-label="Main">
+          <OpenFileButton className="landing-library" disabled={!authorized} onFile={openFile}>
+            <OpenFileIcon /> Open a file
+          </OpenFileButton>
           <button className="landing-library" disabled={!authorized} onClick={() => { player.current?.pause(); onLibrary() }}>
             <LibraryIcon /> Score library
           </button>
         </nav>
       </header>
+      <FileDrop enabled={authorized} onFile={openFile} />
+      {fileError && <p className="landing-file-error landing-width" role="alert">
+        {fileError} <button onClick={() => setFileError('')}>Dismiss</button>
+      </p>}
       <main className="landing-width">
+        <LastPlayed disabled={!authorized} onFile={openFile} onPiece={(id) => {
+          player.current?.pause()
+          onPiece(id)
+        }} />
         <section className="feature" aria-labelledby="feature-title">
           <img src={cover} alt="" width="1800" height="1200" fetchPriority="high" />
           <div className="feature-content">

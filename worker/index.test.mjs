@@ -94,4 +94,29 @@ describe('Etude media gate', () => {
     expect((await request(recording, { headers: { ...headers, Range: 'bytes=24-' } })).status).toBe(416)
     expect((await request('/media/library/%2Felsewhere/music.musicxml', { headers })).status).toBe(404)
   })
+
+  it('gzips scores and the catalogue for clients that accept it, and leaves ranges and audio alone', async () => {
+    const { env, request } = fixture()
+    const score = '<score-partwise>' + '<measure/>'.repeat(200) + '</score-partwise>'
+    const scoreObject = { ...object, size: score.length, body: score, writeHttpMetadata: (h) => h.set('Content-Type', 'application/vnd.recordare.musicxml+xml') }
+    env.MEDIA.get = vi.fn(async (key) => (key.endsWith('.musicxml') ? scoreObject : { ...object, body: 'test' }))
+    siteverify()
+    const cookie = (await request('/api/access', verifyRequest)).headers.get('Set-Cookie').split(';')[0]
+    const gzipped = await request('/media/library/eltania/grunewald.musicxml', { headers: { Cookie: cookie, 'Accept-Encoding': 'gzip, deflate, br' } })
+    expect(gzipped.status).toBe(200)
+    expect(gzipped.headers.get('Content-Encoding')).toBe('gzip')
+    expect(gzipped.headers.get('Vary')).toBe('Accept-Encoding')
+    expect(gzipped.headers.get('Content-Length')).toBeNull()
+    expect(gzipped.headers.get('ETag')).toBe('W/"recording"')
+    const bytes = new Uint8Array(await gzipped.arrayBuffer())
+    expect(bytes.length).toBeLessThan(score.length / 5)
+    expect(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()).toBe(score)
+
+    const plain = await request('/media/library/eltania/grunewald.musicxml', { headers: { Cookie: cookie, 'Accept-Encoding': 'gzip;q=0, identity' } })
+    expect(plain.headers.get('Content-Encoding')).toBeNull()
+    expect(await plain.text()).toBe(score)
+    const audio = await request(recording, { headers: { Cookie: cookie, 'Accept-Encoding': 'gzip' } })
+    expect(audio.headers.get('Content-Encoding')).toBeNull()
+    expect(audio.headers.get('Content-Length')).toBe('24')
+  })
 })

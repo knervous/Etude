@@ -2,8 +2,9 @@ import { useMemo, useState } from 'react'
 import { dayKey, median, type PieceProgress } from '../progress/store'
 import { learningPaths } from '../learningPaths'
 import type { PieceEntry, PracticeSetup, Session } from '../session'
-import { CloseIcon } from './icons'
+import { CloseIcon, OpenFileIcon } from './icons'
 import { PathCards, PathDetail, PracticeRoutine } from './LearningPaths'
+import { OpenFileButton } from './OpenFile'
 
 type Sort = 'difficulty' | 'composer' | 'title' | 'recent'
 export interface PickOptions extends PracticeSetup {
@@ -95,9 +96,11 @@ export function Library(props: {
   onPath: (id: string | null) => void
   loading: boolean
   onPick: (p: PieceEntry, options?: PickOptions) => void
+  /** A score from the player's own computer. */
+  onFile: (file: File) => void
   onClose: () => void
 }) {
-  const { session, pieces, currentId, onPick, onClose, pathId, onPath, loading } = props
+  const { session, pieces, currentId, onPick, onFile, onClose, pathId, onPath, loading } = props
   const [query, setQuery] = useState('')
   const [source, setSource] = useState('all')
   const [sort, setSort] = useState<Sort>('difficulty')
@@ -126,6 +129,7 @@ export function Library(props: {
   }, [pieces, query, source, sort, progress])
 
   const today = dayKey(now)
+  // Library pieces only: a file of the player's own cannot be opened again without the file.
   const recent = Object.entries(progress)
     .filter(([id]) => byId.has(id))
     .sort((a, b) => b[1].lastPlayed - a[1].lastPlayed)
@@ -168,6 +172,7 @@ export function Library(props: {
             <option value="composer">Composer</option>
             <option value="title">Title</option>
           </select>
+          <OpenFileButton className="chip open-file" onFile={onFile}><OpenFileIcon /> Open a file</OpenFileButton>
           <button className="icon-button" onClick={onClose} aria-label="Close"><CloseIcon /></button>
         </header>
         <div className="library-body">

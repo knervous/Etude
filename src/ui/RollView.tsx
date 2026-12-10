@@ -111,6 +111,18 @@ export function RollView({ session, keysOnly = false }: { session: Session; keys
         ctx.fillRect(0, Math.round(y), W, 1)
       }
 
+      // The sustain pedal as marked: a strip down the left edge, falling with the notes; a lift shows as a gap.
+      if (!keysOnly) {
+        ctx.fillStyle = 'rgba(79, 182, 163, 0.8)'
+        for (const span of session.pedalOf()) {
+          if (span.onMs > pos + ahead) break
+          if (span.offMs <= pos) continue
+          const top = Math.max(0, area - (span.offMs - pos) * pxPerMs) + 2
+          const bottom = Math.min(area, area - (span.onMs - pos) * pxPerMs) - 2
+          if (bottom > top) ctx.fillRect(3, top, 5, bottom - top)
+        }
+      }
+
       // Octave guides
       ctx.fillStyle = 'rgba(255,255,255,0.035)'
       for (const p of whites) if (p % 12 === 0) ctx.fillRect(keyRect(p)[0], 0, 1, area)

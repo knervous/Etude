@@ -104,6 +104,16 @@ I can be reached via the contact page on my website here: https://www.schristian
 Thank you!
 -~Chris
 
+Salamander Grand Piano
+----------------------
+Salamander Grand Piano V3 (Yamaha C5) by Alexander Holm, from the FreePats SF2 version V3+20200602
+(https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html).
+Licensed under the Creative Commons Attribution 3.0 license: http://creativecommons.org/licenses/by/3.0/
+
+Étude's concert grand (SalamanderGrand.sf3) is reduced and compressed from it: 7 of the 16 velocity layers,
+samples shortened to at most 8 seconds with a fade, two quiet A7 samples raised to match their neighbours,
+and 32 kHz Ogg Vorbis compression.
+
 spessasynth_lib
 ---------------
 

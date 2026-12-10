@@ -1,6 +1,7 @@
 import createVerovioModule from 'verovio/wasm'
 import { VerovioToolkit } from 'verovio/esm'
 import type { VerovioOptions } from 'verovio'
+import { decodeText, fromFirstTune, isZip } from './scoreFile'
 
 let toolkit: Promise<VerovioToolkit> | null = null
 
@@ -30,6 +31,10 @@ export const baseOptions: VerovioOptions = {
 
 export function loadInto(tk: VerovioToolkit, data: ArrayBuffer, fileName: string): boolean {
   tk.setOptions({ ...baseOptions })
-  if (/\.mxl$/i.test(fileName)) return tk.loadZipDataBuffer(data)
-  return tk.loadData(new TextDecoder().decode(data))
+  // Verovio's zip reader throws on bytes that are not a zip, so look first: a compressed file is read as one
+  // whatever its name, and an .mxl that is not compressed is not a score.
+  if (isZip(data)) return tk.loadZipDataBuffer(data)
+  if (/\.mxl$/i.test(fileName)) return false
+  const text = decodeText(data)
+  return tk.loadData(/\.abc$/i.test(fileName) ? fromFirstTune(text) : text)
 }

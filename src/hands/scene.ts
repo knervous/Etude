@@ -1,6 +1,6 @@
 import {
-  ACESFilmicToneMapping, AmbientLight, BoxGeometry, Color, DirectionalLight, Group, HemisphereLight, Matrix4, Mesh,
-  MeshStandardMaterial, PCFSoftShadowMap, PerspectiveCamera, Raycaster, Scene, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
+  ACESFilmicToneMapping, AmbientLight, BoxGeometry, Color, DirectionalLight, EdgesGeometry, Group, HemisphereLight,
+  LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshStandardMaterial, PCFSoftShadowMap, PerspectiveCamera, Raycaster, Scene, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
 } from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { NoteHighway } from '../roll/highway'
@@ -21,23 +21,22 @@ export interface WristPose {
 }
 
 /**
- * Model frame → keyboard frame. The model is a left hand with fingers along +Y, palm towards -X and thumb
- * towards -Z; on the keyboard the fingers point away from the player (-Z), the palm faces down and the
- * left thumb points to higher keys (+X). The right hand is the same model mirrored across its thumb axis.
+ * Model frame → keyboard frame. The bespoke hand rig (`tools/build-hands.py`) is exported directly in
+ * keyboard orientation (+X rising pitch, +Y dorsal/up, -Z distal along keys) with separate true left and
+ * right armatures, so this transform is the identity.
  */
-export const MODEL_TO_KEYS = new Matrix4().makeBasis(new Vector3(0, 1, 0), new Vector3(0, 0, -1), new Vector3(-1, 0, 0))
+export const MODEL_TO_KEYS = new Matrix4().identity()
 
 /** Places a hand rig so its wrist joint sits at the pose, scaled from model units to millimetres. */
 export function placeHand(rig: HandRig, pose: WristPose, scale: number): void {
   const wrist = rig.bones.get(WRIST_BONE)!.position
   const m = new Matrix4().makeTranslation(pose.x, pose.y, pose.z)
-  // Yaw about the vertical, then pitch about the keyboard's x, then roll about the forearm (z).
+  // Yaw about +Y (+ turns fingers towards +X), pitch about +X (+ tips fingers down),
+  // roll about +Z (+ lifts the thumb side: +Z on left hand, -Z on right hand).
   const thumbSign = rig.side === 'left' ? 1 : -1
   m.multiply(new Matrix4().makeRotationY(-pose.yaw))
   m.multiply(new Matrix4().makeRotationX(-pose.pitch))
-  m.multiply(new Matrix4().makeRotationZ(-pose.roll * thumbSign))
-  m.multiply(MODEL_TO_KEYS)
-  if (rig.side === 'right') m.multiply(new Matrix4().makeScale(1, 1, -1))
+  m.multiply(new Matrix4().makeRotationZ(pose.roll * thumbSign))
   m.multiply(new Matrix4().makeScale(scale, scale, scale))
   m.multiply(new Matrix4().makeTranslation(-wrist.x, -wrist.y, -wrist.z))
   rig.root.matrixAutoUpdate = false
@@ -54,6 +53,8 @@ interface KeyMesh {
 
 const WHITE = 0xf3efe6
 const BLACK = 0x161a22
+/** A faint light edge round each black key, so neighbouring black keys and their sides stand apart. */
+const BLACK_EDGE = { color: 0xa9b2c4, opacity: 0.32 }
 
 /**
  * Keyboard, lights, camera, the two hands and, for the roll, the falling notes. Rendering is driven from
@@ -145,6 +146,17 @@ export class HandsScene {
     return key ? [...this.keys.values()].find((k) => k.mesh === key.object)!.pitch : null
   }
 
+  /** The keyboard x (mm) at the left edge of the view, along the back of the keys, inside the keyboard. */
+  leftEdge(): number {
+    const back = new Vector3((this.shown[0] + this.shown[1]) / 2, 0, -KEYS.whiteLength).project(this.camera)
+    this.ray.setFromCamera(new Vector2(-0.94, back.y), this.camera)
+    const { origin, direction } = this.ray.ray
+    const first = keyCenter(KEYS.lowest) - 24
+    if (Math.abs(direction.z) < 1e-6) return Math.max(first, this.shown[0])
+    const t = (-KEYS.whiteLength - origin.z) / direction.z
+    return Math.max(first, origin.x + direction.x * t)
+  }
+
   /** Back to the automatic framing after the player has moved the camera. */
   resetCamera(): void {
     this.userCamera = false
@@ -152,6 +164,8 @@ export class HandsScene {
   }
 
   private sun: DirectionalLight
+
+  private edges: { geometry: EdgesGeometry; material: LineBasicMaterial } | null = null
 
   private buildKeyboard(): void {
     const bed = new Mesh(
@@ -163,6 +177,10 @@ export class HandsScene {
     this.scene.add(bed)
     const whiteGeo = new BoxGeometry(1, KEYS.whiteHeight, KEYS.whiteLength)
     const blackGeo = new BoxGeometry(1, KEYS.blackHeight + 8, KEYS.blackLength)
+    this.edges = {
+      geometry: new EdgesGeometry(blackGeo),
+      material: new LineBasicMaterial({ color: BLACK_EDGE.color, transparent: true, opacity: BLACK_EDGE.opacity }),
+    }
     for (let p = KEYS.lowest; p <= KEYS.highest; p++) {
       const black = isBlack(p)
       const base = new MeshStandardMaterial({ color: black ? BLACK : WHITE, roughness: black ? 0.28 : 0.38 })
@@ -170,6 +188,13 @@ export class HandsScene {
       mesh.scale.x = keyWidth(p)
       mesh.receiveShadow = true
       mesh.castShadow = black
+      if (black) {
+        // A hair outside the faces (about 0.1 mm), so the line never flickers into them; it goes down with the
+        // key and stays on when the key is lit.
+        const edge = new LineSegments(this.edges.geometry, this.edges.material)
+        edge.scale.set(1.012, 1.005, 1.002)
+        mesh.add(edge)
+      }
       // Keys pivot well behind the fallboard, so the front goes down further than the back.
       const pivot = new Group()
       pivot.position.set(keyCenter(p), 0, -KEYS.whiteLength - KEYS.pivot)
@@ -343,5 +368,7 @@ export class HandsScene {
     this.renderer.dispose()
     for (const m of this.tints.values()) m.dispose()
     for (const k of this.keys.values()) k.base.dispose()
+    this.edges?.geometry.dispose()
+    this.edges?.material.dispose()
   }
 }

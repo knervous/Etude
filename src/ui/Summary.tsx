@@ -1,5 +1,6 @@
 import { accuracyOf } from '../practice/engine'
 import { barShort } from '../score/types'
+import type { PedalReport } from '../practice/pedal'
 import type { Session, Summary as SummaryData } from '../session'
 
 const BIN = 25
@@ -33,12 +34,51 @@ function TimingChart({ offsets, median }: { offsets: number[]; median: number | 
   )
 }
 
+const MARK_NAME = { press: 'press', release: 'release', change: 'change' } as const
+
+/** How the pedalling matched the marks: counts, how much of the marked pedal was held, and the marks to work on. */
+function PedalSummary({ report, bar, label, onBar }: {
+  report: PedalReport
+  bar: (ms: number) => number
+  label: (m: number) => string
+  onBar: (m: number) => void
+}) {
+  const off = report.marks.filter((m) => m.result !== 'on-time')
+  return (
+    <div className="pedal-report">
+      <h3>Pedal <small>not scored</small></h3>
+      <p>
+        <b>{report.onTime}</b> of {report.marks.length} marks on time
+        {report.early > 0 && <> · {report.early} early</>}
+        {report.late > 0 && <> · {report.late} late</>}
+        {report.missed > 0 && <> · {report.missed} missed</>}
+        {' · '}held through {Math.round(report.held * 100)}% of the marked pedal
+        {report.blurred !== null && report.blurred > 0.05 && <> · down for {Math.round(report.blurred * 100)}% of the unpedalled passages</>}
+      </p>
+      {off.length > 0 && (
+        <div className="cells">
+          {off.slice(0, 12).map((m) => {
+            const b = bar(m.ms)
+            return (
+              <button key={`${m.ms}-${m.kind}`} className={m.result === 'missed' ? 'bad' : 'close'} title={`Bar ${label(b)}: ${MARK_NAME[m.kind]} ${m.result}. Click to loop the bar.`}
+                onClick={() => onBar(b)}>
+                {label(b)} <small>{m.kind === 'change' ? 'change' : m.kind === 'press' ? 'Ped.' : '✱'} {m.result}</small>
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function SummaryPanel({ session, data, onClose, onPath }: { session: Session; data: SummaryData; onClose: () => void; onPath?: () => void }) {
   const score = session.score
   const { stats, accuracy, previousBest } = data
   const close = stats.early + stats.late + stats.retry + stats.hinted
   const isBest = !data.loop && !data.partial && accuracy !== null && (previousBest === null || accuracy > previousBest)
-  const bars = [...data.bars.entries()].filter(([, b]) => b.total > 0).sort((a, b) => a[0] - b[0])
+  // Only bars this run reached: a partial run leaves the rest unplayed, not perfect.
+  const bars = [...data.bars.entries()].filter(([, b]) => b.good + b.close + b.missed > 0).sort((a, b) => a[0] - b[0])
   const scored = bars.map(([m, b]) => [m, accuracyOf(b) ?? 100] as const)
   const worst = [...scored].sort((a, b) => a[1] - b[1])[0]
   const label = (m: number) => barShort(score?.measures[m], String(m + 1))
@@ -84,6 +124,13 @@ export function SummaryPanel({ session, data, onClose, onPath }: { session: Sess
         </header>
 
         {data.mode === 'play' && data.offsets.length > 3 && <TimingChart offsets={data.offsets} median={data.medianOffset} />}
+
+        {data.pedal && data.pedal.marks.length > 0 && (
+          <PedalSummary report={data.pedal} bar={(ms) => session.engine?.measureAt(ms) ?? 0} label={label} onBar={(m) => {
+            session.setLoop(m, m)
+            onClose()
+          }} />
+        )}
 
         {scored.length > 1 && (
           <div className="heat">

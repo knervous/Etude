@@ -1,5 +1,5 @@
-import { readMei } from './mei'
-import { glyphOf, type Beat, type Measure, type Onset, type Part, type Score, type ScoreNote } from './types'
+import { readMei, type MeiPedal } from './mei'
+import { glyphOf, type Beat, type Measure, type Onset, type Part, type PedalSpan, type Score, type ScoreNote } from './types'
 
 /** The subset of the Verovio toolkit used to build a score, so tests can pass a real or fake one. */
 export interface ToolkitLike {
@@ -124,6 +124,7 @@ export function buildScore(tk: ToolkitLike): Score {
       else byGlyph.set(g, [n])
     }
   }
+  const pedal = pedalSpans(mei.pedals, measures, tempoMap, staffPart, byGlyph, endMs)
   const pitches = notes.map((n) => n.pitch)
   const staves = [...new Set(parts.flatMap((p) => p.staves))].sort((a, b) => a - b)
   if (!parts.length) parts.push({ index: 0, name: 'Score', staves, program: 0 })
@@ -138,6 +139,7 @@ export function buildScore(tk: ToolkitLike): Score {
     endMs,
     bpm: timemap.find((e) => typeof e.tempo === 'number')?.tempo ?? 120,
     beats,
+    pedal,
     minPitch: pitches.length ? Math.min(...pitches) : 60,
     maxPitch: pitches.length ? Math.max(...pitches) : 72,
   }
@@ -159,6 +161,59 @@ export function qToMs(tempoMap: Array<{ q: number; ms: number }>, q: number): nu
   const b = tempoMap[i + 1] ?? (i > 0 ? tempoMap[i - 1] : undefined)
   if (!b || b.q === a.q) return a.ms + (q - a.q) * 500
   return a.ms + ((q - a.q) * (b.ms - a.ms)) / (b.q - a.q)
+}
+
+/**
+ * The pedal marks as spans of time, per part, following the playing order (a mark in a repeated bar counts on
+ * every pass). A change ends one span and starts the next at the same moment; a press with no release holds to
+ * the end.
+ */
+export function pedalSpans(
+  marks: MeiPedal[],
+  measures: Measure[],
+  tempoMap: Array<{ q: number; ms: number }>,
+  staffPart: ReadonlyMap<number, number>,
+  byGlyph: ReadonlyMap<string, ScoreNote[]>,
+  endMs: number,
+): PedalSpan[] {
+  if (!marks.length) return []
+  const byMeasure = new Map<number, MeiPedal[]>()
+  for (const p of marks) {
+    const list = byMeasure.get(p.measure)
+    if (list) list.push(p)
+    else byMeasure.set(p.measure, [p])
+  }
+  const order = { up: 0, bounce: 1, down: 2 } as const
+  const events: Array<{ part: number; ms: number; dir: MeiPedal['dir'] }> = []
+  for (const m of measures) {
+    const next = measures[m.index + 1]?.startMs ?? endMs
+    for (const p of byMeasure.get(m.notated) ?? []) {
+      const ms = p.tstamp !== undefined
+        ? qToMs(tempoMap, m.startQ + ((p.tstamp - 1) * 4) / m.meter.unit)
+        : byGlyph.get(p.startid!)?.find((n) => n.measure === m.index)?.onMs
+      if (ms === undefined || !Number.isFinite(ms)) continue
+      events.push({ part: staffPart.get(p.staff) ?? 0, ms: Math.min(Math.max(ms, m.startMs), next), dir: p.dir })
+    }
+  }
+  // At the same moment a release comes before a press, so "✱ Ped." reads as a change.
+  events.sort((a, b) => a.ms - b.ms || order[a.dir] - order[b.dir])
+  const spans: PedalSpan[] = []
+  const open = new Map<number, number>()
+  const close = (part: number, at: number) => {
+    const from = open.get(part)
+    if (from !== undefined && at > from) spans.push({ part, onMs: from, offMs: at })
+    open.delete(part)
+  }
+  for (const e of events) {
+    if (e.dir === 'up') close(e.part, e.ms)
+    else if (open.get(e.part) !== e.ms) {
+      // A press while held (a missing release) or a change: the old span ends here and a new one begins.
+      close(e.part, e.ms)
+      open.set(e.part, e.ms)
+    }
+  }
+  for (const part of [...open.keys()]) close(part, Math.max(endMs, open.get(part)! + 1))
+  return spans.sort((a, b) => a.onMs - b.onMs || a.part - b.part)
 }
 
 export function beatGrid(measures: Measure[], tempoMap: Array<{ q: number; ms: number }>, endMs: number): Beat[] {

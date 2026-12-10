@@ -1,5 +1,6 @@
 // A small streaming reader for the MEI that Verovio exports. It only collects what practice needs:
-// which staff and layer each note is on, part names and staff groups, ties, grace notes, measures and printed fingerings.
+// which staff and layer each note is on, part names and staff groups, ties, grace notes, measures, printed fingerings
+// and pedal marks.
 
 export interface MeiNoteInfo {
   staff: number
@@ -23,6 +24,19 @@ export interface MeiInfo {
   measures: Array<{ id: string; label: string; meter: Meter }>
   /** Printed fingering by note id (the first finger when a substitution like "2-1" is marked). */
   fingerings: Map<string, number>
+  /** Sustain pedal marks: press, release, or a change (release and press again), in engraved measure order. */
+  pedals: MeiPedal[]
+}
+
+export interface MeiPedal {
+  /** Index into `measures`. */
+  measure: number
+  /** Beat in the bar, from 1, in units of the meter's beat. */
+  tstamp?: number
+  /** Or the note it is attached to. */
+  startid?: string
+  dir: 'down' | 'up' | 'bounce'
+  staff: number
 }
 
 export interface Meter {
@@ -63,6 +77,7 @@ export function readMei(mei: string): MeiInfo {
   const stack: GroupFrame[] = []
   let labelStart = -1
   const fingerings = new Map<string, number>()
+  const pedals: MeiPedal[] = []
   let fing: { start: number; target: string } | null = null
 
   for (const m of mei.matchAll(tagRe)) {
@@ -150,10 +165,23 @@ export function readMei(mei: string): MeiInfo {
       case 'fing':
         if (a.startid && !selfClose) fing = { start: (m.index ?? 0) + m[0].length, target: a.startid.replace(/^#/, '') }
         break
+      case 'pedal': {
+        // Marks without a direction (a bracket's interruption) change nothing.
+        const dir = a.dir === 'down' || a.dir === 'up' || a.dir === 'bounce' ? a.dir : null
+        const tstamp = Number(a.tstamp)
+        if (!dir || !measures.length || (!(tstamp > 0) && !a.startid)) break
+        pedals.push({
+          measure: measures.length - 1,
+          ...(tstamp > 0 ? { tstamp } : { startid: a.startid.replace(/^#/, '') }),
+          dir,
+          staff: parseInt(a.staff ?? '', 10) || staff || 1,
+        })
+        break
+      }
     }
   }
 
-  return { notes, ties, measures, fingerings, parts: partsFrom(root, lyricStaves) }
+  return { notes, ties, measures, fingerings, pedals, parts: partsFrom(root, lyricStaves) }
 }
 
 function partsFrom(root: GroupFrame | null, lyricStaves: Set<number>): MeiPartInfo[] {

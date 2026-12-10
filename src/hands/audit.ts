@@ -1,7 +1,7 @@
 import { Matrix4, Quaternion, Vector3 } from 'three'
 import { CHAINS } from './ik'
 import { isBlack, keyCenter, keyWidth, KEYS } from './keyboard'
-import { FINGER_BONES, type Finger, type HandRig } from './rig'
+import { canonicalBoneName, FINGER_BONES, type Finger, type HandRig } from './rig'
 
 /**
  * Measurements of a posed hand against the keyboard, for the tests and the lab page (never per frame in
@@ -45,9 +45,9 @@ export class Skin {
     this.index = new Uint16Array(pos.count * 4)
     this.weight = new Float32Array(pos.count * 4)
     this.bones = new Float32Array(mesh.skeleton.bones.length * 16)
-    const names = mesh.skeleton.bones.map((b) => b.name)
+    const names = mesh.skeleton.bones.map((b) => canonicalBoneName(b.name))
     const partOf = new Map<string, Part>()
-    for (const f of FINGERS) FINGER_BONES[f].forEach((name, k) => partOf.set(name, { finger: f === 1 || k > 0 ? f : 0, segment: f === 1 ? k : k }))
+    for (const f of FINGERS) FINGER_BONES[f].forEach((name, k) => partOf.set(name, { finger: f === 1 || k > 0 ? f : 0, segment: k }))
     const v = new Vector3()
     this.part = []
     for (let i = 0; i < pos.count; i++) {
@@ -253,15 +253,16 @@ export function anglesOf(rig: HandRig, f: Finger): FingerAngles {
   const rel = (name: string) => _q.copy(rig.rest.get(name)!).invert().multiply(rig.bones.get(name)!.quaternion)
   const r = rel(spec.root)
   const dir = _d.set(0, 1, 0).applyQuaternion(r)
-  const flex = Math.atan2(-dir.x, dir.y)
-  const spread = Math.atan2(dir.z, Math.hypot(dir.x, dir.y))
-  const swing = new Quaternion().setFromAxisAngle(_z, flex).multiply(_s.setFromAxisAngle(_x, spread))
+  const sideSign = rig.side === 'right' ? 1 : -1
+  const spreadLocal = Math.asin(Math.max(-1, Math.min(1, -dir.x)))
+  const flex = Math.atan2(dir.z, dir.y)
+  const swing = new Quaternion().setFromAxisAngle(_x, flex).multiply(_s.setFromAxisAngle(_z, spreadLocal))
   const twistQ = swing.invert().multiply(r)
   const twist = 2 * Math.atan2(twistQ.y, twistQ.w)
   const hinge = spec.hinge.map(([name]) => {
     const h = rel(name)
-    return (2 * Math.atan2(h.z, h.w) * 180) / Math.PI
+    return (2 * Math.atan2(h.x, h.w) * 180) / Math.PI
   })
   const deg = 180 / Math.PI
-  return { flex: flex * deg, spread: spread * deg, twist: (((twist * deg + 540) % 360) - 180), hinge }
+  return { flex: flex * deg, spread: spreadLocal * sideSign * deg, twist: (((twist * deg + 540) % 360) - 180), hinge }
 }

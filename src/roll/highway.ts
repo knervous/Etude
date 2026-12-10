@@ -6,7 +6,7 @@ import {
 import { isBlack, keyCenter, keyWidth, KEYS } from '../hands/keyboard'
 import type { Result } from '../practice/engine'
 import { pitchClassName } from '../score/pitch'
-import type { Score, ScoreNote } from '../score/types'
+import type { PedalSpan, Score, ScoreNote } from '../score/types'
 
 /**
  * Falling notes in 3D: a lane rises behind the keyboard and every note slides down it onto the back edge of
@@ -42,7 +42,13 @@ export interface HighwayFrame {
   labels: boolean
   /** Label size as a sprite scale with size attenuation off: labels keep the same size on screen. */
   labelScale: number
+  /** The sustain pedal as marked, drawn as a strip at `pedalX` (mm), coming down with the notes. */
+  pedal?: readonly PedalSpan[]
+  pedalX?: number
 }
+
+/** The pedal strip: teal, apart from the hands' blue and purple and the hints' amber. */
+export const PEDAL_COLOR = '#4fb6a3'
 
 /** Notes sounding at the keys this frame, by pitch, with their colour. */
 export type Sounding = Map<number, string>
@@ -50,6 +56,7 @@ export type Sounding = Map<number, string>
 const MAX_NOTES = 1536
 const MAX_LABELS = 256
 const MAX_BEATS = 96
+const MAX_PEDALS = 64
 const THICK = 7
 const deg = Math.PI / 180
 
@@ -62,6 +69,7 @@ export class NoteHighway {
   /** The pitch of each drawn note, by instance, so a click on one can play it. */
   private pitches = new Int16Array(MAX_NOTES)
   private glows: InstancedMesh
+  private pedals: InstancedMesh
   private labels: Sprite[] = []
   private textures = new Map<string, CanvasTexture>()
   private beats: LineSegments
@@ -95,6 +103,15 @@ export class NoteHighway {
     this.glows.frustumCulled = false
     this.glows.renderOrder = 3
     this.group.add(this.glows)
+
+    this.pedals = new InstancedMesh(
+      new BoxGeometry(1, 1, 1),
+      new MeshStandardMaterial({ color: PEDAL_COLOR, emissive: PEDAL_COLOR, emissiveIntensity: 0.25, roughness: 0.5, transparent: true, opacity: 0.85 }),
+      MAX_PEDALS,
+    )
+    this.pedals.count = 0
+    this.pedals.frustumCulled = false
+    this.group.add(this.pedals)
 
     const beatGeo = new BufferGeometry()
     beatGeo.setAttribute('position', new BufferAttribute(new Float32Array(MAX_BEATS * 6), 3))
@@ -208,6 +225,7 @@ export class NoteHighway {
     this.glows.instanceMatrix.needsUpdate = true
     if (this.glows.instanceColor) this.glows.instanceColor.needsUpdate = true
     for (let j = l; j < this.labels.length && this.labels[j].visible; j++) this.labels[j].visible = false
+    this.drawPedal(f, k)
     this.drawBeats(f, k)
     return sounding
   }
@@ -217,6 +235,28 @@ export class NoteHighway {
     if (!this.notes.count) return null
     const hit = ray.intersectObject(this.notes, false)[0]
     return hit?.instanceId === undefined ? null : { pitch: this.pitches[hit.instanceId], distance: hit.distance }
+  }
+
+  /** The marked pedal as flat bars along one edge, a small gap where it changes, so a lift shows as a break. */
+  private drawPedal(f: HighwayFrame, k: number): void {
+    let n = 0
+    if (f.pedal && f.pedalX !== undefined) {
+      const m = new Matrix4()
+      const p = new Vector3()
+      const sc = new Vector3()
+      for (const span of f.pedal) {
+        if (n >= MAX_PEDALS || span.onMs > f.t + f.ahead) break
+        if (span.offMs <= f.t) continue
+        const s0 = Math.max(0, (span.onMs - f.t) * k) + 2.5
+        const s1 = Math.min(this.length, (span.offMs - f.t) * k) - 2.5
+        if (s1 <= s0) continue
+        this.at(f.pedalX, (s0 + s1) / 2, 1.5, p)
+        m.compose(p, this.rot, sc.set(6, s1 - s0, 3))
+        this.pedals.setMatrixAt(n++, m)
+      }
+    }
+    this.pedals.count = n
+    this.pedals.instanceMatrix.needsUpdate = true
   }
 
   /** Beat lines across the lane, stronger on the downbeat. */
@@ -269,6 +309,8 @@ export class NoteHighway {
   dispose(): void {
     this.notes.geometry.dispose()
     ;(this.notes.material as MeshStandardMaterial).dispose()
+    this.pedals.geometry.dispose()
+    ;(this.pedals.material as MeshStandardMaterial).dispose()
     this.glows.geometry.dispose()
     ;(this.glows.material as MeshBasicMaterial).map?.dispose()
     ;(this.glows.material as MeshBasicMaterial).dispose()

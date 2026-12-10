@@ -3,9 +3,13 @@ import { channelForPart, ECHO_CHANNEL, Synth } from './audio/synth'
 import { InputHub, type NoteInput } from './input/input'
 import { fetchMedia } from './media'
 import { PracticeEngine, type BarStats, type Judgement, type Mode, type Result, type Stats, type Step } from './practice/engine'
+import { comparePedal, spanAt, type PedalMove, type PedalReport } from './practice/pedal'
 import { median, ProgressStore } from './progress/store'
+import { readRecent, withRecent, type RecentPiece } from './recent'
 import { buildScore } from './score/build'
-import type { Score, ScoreNote } from './score/types'
+import { midiToMusicXml } from './score/midiImport'
+import { isMidiFile, localPiece, localPieceId, scoreFileProblem } from './score/scoreFile'
+import type { PedalSpan, Score, ScoreNote } from './score/types'
 import { getToolkit, loadInto } from './score/verovio'
 
 export interface PieceEntry {
@@ -45,6 +49,8 @@ export interface Summary {
   previousBest: number | null
   /** The player finished before the end: a partial run, which never counts towards a best. */
   partial?: boolean
+  /** How the player's pedalling matched the marks, when the piece has some and the pedal was used. Not scored. */
+  pedal?: PedalReport
 }
 export interface Prefs {
   mode: Mode
@@ -74,6 +80,10 @@ export interface Prefs {
   noteNames: boolean
   seeThrough: boolean
   skinTone: 'neutral' | 'light' | 'medium-light' | 'medium' | 'medium-dark' | 'dark'
+  /** The pieces opened most recently, newest first: always kept, tracking or not (the home page shows them). */
+  recent: RecentPiece[]
+  /** Play with the concert grand: remembered, and loaded again as soon as the studio's audio starts. */
+  grand: boolean
   /** Hand size for the hands view: sets the drawn hands and how far the fingering lets them stretch. */
   handSize: 'small' | 'medium' | 'large'
   /** Light the keys of the next notes on the keyboard (off by default: read the staff). */
@@ -110,6 +120,8 @@ const defaultPrefs: Prefs = {
   noteNames: true,
   seeThrough: false,
   skinTone: 'neutral',
+  recent: [],
+  grand: false,
   staffTheme: 'sepia',
   track: false,
   targets: false,
@@ -161,9 +173,11 @@ export class Session extends Emitter<Events> {
   loading = false
   error: string | null = null
   audioError: string | null = null
-  instrument: { file: string; preset: string; kind: 'soundfont' | 'cmajor' } | null = null
+  instrument: { file: string; preset: string; kind: 'soundfont' | 'cmajor' | 'grand' } | null = null
   instrumentLoading = false
   instrumentError: string | null = null
+  /** Share of the concert grand downloaded while it loads, otherwise null. */
+  grandProgress: number | null = null
   /** Keys the player is holding, with how each press was judged. */
   held = new Map<number, Judgement>()
   lastPass: Stats | null = null
@@ -181,6 +195,13 @@ export class Session extends Emitter<Events> {
   private clickedUpTo = -1
   private active = false
   private sustained = false
+  /** The playback's sustain as marked, by channel: the span being held, or -1. */
+  private scorePedal = new Map<number, number>()
+  private pedalCache: { score: Score; byPart: Map<number, PedalSpan[]> } | null = null
+  /** The player's pedal this run, in score time, and whether it was already down when the run began. */
+  private pedalLog: PedalMove[] = []
+  private pedalAtStart = false
+  private pedalRunning = false
   private pendingSound = new Map<number, NoteInput>()
   private audioRequest: Promise<boolean> | null = null
   private playbackRequest: object | null = null
@@ -191,11 +212,12 @@ export class Session extends Emitter<Events> {
     const { midiSoundVersion, ...saved } = stored
     // Older versions saved "off" even when the player had never chosen a MIDI sound setting.
     const echo = midiSoundVersion === 1 ? saved.echo ?? defaultPrefs.echo : defaultPrefs.echo
-    this.prefs = { ...defaultPrefs, ...saved, echo }
+    this.prefs = { ...defaultPrefs, ...saved, echo, recent: readRecent() }
     this.input.onNote((e) => this.onInput(e))
     this.input.onPedal((down) => {
       this.sustained = down
       if (this.active && this.prefs.echo) this.synth?.pedal(ECHO_CHANNEL, down)
+      if (this.engine?.running && this.pedalLog.length < 20_000) this.pedalLog.push({ ms: this.engine.position, down })
     })
     this.input.onChange(() => this.emit('change', undefined))
     void this.input.enableMidi()
@@ -211,6 +233,7 @@ export class Session extends Emitter<Events> {
       }
       this.engine?.update(now)
       this.scheduleClicks()
+      this.followPedal()
       if (this.pendingMs > 15_000) this.flushPractice()
       this.emit('frame', undefined)
       this.raf = requestAnimationFrame(tick)
@@ -279,6 +302,71 @@ export class Session extends Emitter<Events> {
     this.pendingNotes = 0
   }
 
+  /** The sustain pedal player's own pedal is down (a MIDI keyboard's pedal). */
+  get pedalDown(): boolean {
+    return this.sustained
+  }
+
+  /** The pedal marked for a part, as spans of score time. */
+  pedalOf(part = this.partIndex): PedalSpan[] {
+    const score = this.score
+    if (!score) return []
+    if (this.pedalCache?.score !== score) this.pedalCache = { score, byPart: new Map() }
+    let spans = this.pedalCache.byPart.get(part)
+    if (!spans) {
+      spans = score.pedal.filter((p) => p.part === part)
+      this.pedalCache.byPart.set(part, spans)
+    }
+    return spans
+  }
+
+  /**
+   * Presses and lifts the playback's sustain as marked while the piece plays, so it sounds as written; a change
+   * lifts and presses again, so the old harmony clears. Lifted whenever playback stops. Also notes the
+   * player's pedal at the start of each run, for the pedal report.
+   */
+  private followPedal(): void {
+    const { engine, score, synth } = this
+    const running = !!engine?.running
+    if (running && !this.pedalRunning && !this.pedalLog.length) this.pedalAtStart = this.sustained
+    this.pedalRunning = running
+    if (!engine || !score || !synth?.ready) return
+    for (const part of score.parts) {
+      const channel = channelForPart(part.index)
+      const spans = this.pedalOf(part.index)
+      const was = this.scorePedal.get(channel) ?? -1
+      const now = running ? spanAt(spans, engine.position) : -1
+      if (now === was) continue
+      if (was >= 0 && now >= 0) synth.pedal(channel, false)
+      synth.pedal(channel, now >= 0)
+      this.scorePedal.set(channel, now)
+    }
+  }
+
+  /** Lifts the playback's sustain and starts a new pedal log (a new piece or run). */
+  private resetPedal(): void {
+    for (const channel of this.scorePedal.keys()) this.synth?.pedal(channel, false)
+    this.scorePedal.clear()
+    this.pedalLog = []
+    this.pedalAtStart = this.sustained
+  }
+
+  /** How the player's pedalling this run matched the marks over the bars played; nothing if they never pedalled. */
+  private pedalReport(): PedalReport | null {
+    const { engine, score } = this
+    const spans = this.pedalOf()
+    if (!engine || !score || !spans.length || (!this.pedalLog.length && !this.pedalAtStart)) return null
+    const played = [...engine.bars.entries()].filter(([, b]) => b.good + b.close + b.missed > 0).map(([m]) => m)
+    if (!played.length) return null
+    const first = Math.min(...played)
+    const last = Math.max(...played)
+    const from = score.measures[first].startMs
+    const barsEnd = score.measures[last + 1]?.startMs ?? score.endMs
+    const to = engine.position > from && engine.position < barsEnd ? engine.position : barsEnd
+    const before = this.pedalLog.filter((m) => m.ms < from).at(-1)
+    return comparePedal(spans, this.pedalLog, from, to, Math.max(120, 300 * engine.settings.tempo), before ? before.down : this.pedalAtStart)
+  }
+
   /** Schedules metronome clicks a little ahead of the clock. */
   private scheduleClicks(): void {
     const engine = this.engine
@@ -333,6 +421,9 @@ export class Session extends Emitter<Events> {
     const previousBest = this.progress.get(piece.id)?.best ?? null
     const accuracy = engine.accuracy()
     const medianOffset = median(engine.offsets)
+    const pedal = this.pedalReport()
+    this.pedalLog = []
+    this.pedalAtStart = this.sustained
     this.summary = {
       pieceId: piece.id,
       stats,
@@ -346,6 +437,7 @@ export class Session extends Emitter<Events> {
       part: this.partLabel(),
       previousBest,
       ...(partial ? { partial } : {}),
+      ...(pedal ? { pedal } : {}),
     }
     this.emit('summary', this.summary)
     const staves = this.score?.parts[this.partIndex]?.staves
@@ -390,6 +482,8 @@ export class Session extends Emitter<Events> {
         if (note.source !== 'midi' || this.prefs.echo) this.synth.noteOn(ECHO_CHANNEL, note.pitch, note.velocity)
       }
       this.pendingSound.clear()
+      // The concert grand was chosen before: bring it back (it plays on the built-in piano until it arrives).
+      if (this.prefs.grand && !this.instrument) void this.useLocalInstrument('grand')
       return true
     } catch (error) {
       this.audioError = (error as Error).message
@@ -409,15 +503,23 @@ export class Session extends Emitter<Events> {
     return this.playbackRequest !== null
   }
 
-  async useLocalInstrument(choice?: File | 'cmajor'): Promise<void> {
+  async useLocalInstrument(choice?: File | 'cmajor' | 'grand'): Promise<void> {
     if (this.instrumentLoading) return
     this.instrumentError = null
     this.instrumentLoading = true
+    if (choice === 'grand') this.grandProgress = 0
     this.emit('change', undefined)
     try {
       if (choice) {
         if (!(await this.enableAudio()) || !this.synth) throw new Error('Enable the studio audio before changing instruments.')
-        if (choice === 'cmajor') {
+        if (choice === 'grand') {
+          await this.synth.useGrandPiano((share) => {
+            if (Math.floor(share * 100) === Math.floor((this.grandProgress ?? 0) * 100)) return
+            this.grandProgress = share
+            this.emit('change', undefined)
+          })
+          this.instrument = { file: 'Salamander Grand Piano (Yamaha C5) for the piano parts and your keyboard', preset: 'Concert grand', kind: 'grand' }
+        } else if (choice === 'cmajor') {
           await this.synth.useCmajorPiano()
           this.instrument = { file: 'Cmajor Piano example', preset: 'Cmajor Piano (Wasm)', kind: 'cmajor' }
         } else {
@@ -429,10 +531,13 @@ export class Session extends Emitter<Events> {
         this.instrument = null
       }
       this.synth?.pedal(ECHO_CHANNEL, this.prefs.echo && this.sustained)
+      // Only the concert grand can come back after a reload: an imported SoundFont is not kept.
+      if (this.prefs.grand !== (choice === 'grand')) this.setPrefs({ grand: choice === 'grand' })
     } catch (error) {
       this.instrumentError = (error as Error).message
     } finally {
       this.instrumentLoading = false
+      this.grandProgress = null
       this.emit('change', undefined)
     }
   }
@@ -476,8 +581,46 @@ export class Session extends Emitter<Events> {
   }
 
   private loadRequest: AbortController | null = null
+  /** The open piece's file, in memory only, so a load that fails can give the shared toolkit back its score. */
+  private loaded: { data: ArrayBuffer; file: string } | null = null
 
-  async load(piece: PieceEntry, setup?: PracticeSetup): Promise<void> {
+  /**
+   * Opens a score from the player's own computer. The bytes stay in this page; the piece's id is made from
+   * them, so progress and settings come back when the same file is opened again.
+   */
+  async loadFile(data: ArrayBuffer, name: string): Promise<void> {
+    const problem = scoreFileProblem(name, data.byteLength)
+    let id = ''
+    try {
+      if (!problem) id = await localPieceId(data)
+    } catch {
+      // No hashing outside a secure page (https or localhost).
+    }
+    if (!id) {
+      this.error = problem ?? `Could not open ${name}: this page cannot read files.`
+      this.emit('change', undefined)
+      return
+    }
+    // A MIDI file becomes notation here and loads as MusicXML; the piece keeps the id of the MIDI file's bytes.
+    if (isMidiFile(name)) {
+      try {
+        data = new TextEncoder().encode(midiToMusicXml(data, name)).buffer as ArrayBuffer
+      } catch (e) {
+        this.error = `Could not open ${name}: ${(e as Error).message}`
+        this.emit('change', undefined)
+        return
+      }
+    }
+    await this.load(localPiece(id, name), undefined, data)
+  }
+
+  dismissError(): void {
+    this.error = null
+    this.emit('change', undefined)
+  }
+
+  /** Loads a piece from the library, or from a file's bytes when given (a file of the player's own). */
+  async load(piece: PieceEntry, setup?: PracticeSetup, file?: ArrayBuffer): Promise<void> {
     this.loadRequest?.abort()
     const request = new AbortController()
     this.loadRequest = request
@@ -485,18 +628,23 @@ export class Session extends Emitter<Events> {
     this.loading = true
     this.error = null
     this.emit('change', undefined)
+    let replaced = false
     try {
       const [tk, data] = await Promise.all([
         getToolkit(),
-        fetchMedia('library/' + piece.file, request.signal).then((r) => r.arrayBuffer()),
+        file ?? fetchMedia('library/' + piece.file, request.signal).then((r) => r.arrayBuffer()),
       ])
       if (request.signal.aborted) return
-      if (!loadInto(tk, data, piece.file)) throw new Error('Verovio could not read this file')
+      replaced = true
+      if (!loadInto(tk, data, piece.file)) throw new Error(file ? 'Étude could not read it as MusicXML, MXL, MEI or ABC' : 'Verovio could not read this file')
       const score = buildScore(tk)
       if (!score.notes.length) throw new Error('No notes found in this score')
+      // The player's own file: its title and composer as the score gives them.
+      if (file) piece = localPiece(piece.id, piece.file, tk.getMEI())
       this.tk = tk
       this.piece = piece
       this.score = score
+      this.loaded = { data, file: piece.file }
       // Practise the keyboard part by default (a part on two staves), else the first part,
       // unless this piece was practised before: then pick up where it was left.
       const saved = this.progress.get(piece.id)?.settings ?? {}
@@ -515,6 +663,7 @@ export class Session extends Emitter<Events> {
       this.lastPass = null
       this.finishedStats = null
       this.summary = null
+      this.resetPedal()
       this.engine = new PracticeEngine(
         score,
         { ...this.engineTiming(), mode: this.prefs.mode, tempo: this.prefs.tempo, accompany: this.prefs.accompany, practise: this.practiseStaves(), loop: this.loopOn ? this.loop : null },
@@ -542,8 +691,20 @@ export class Session extends Emitter<Events> {
         },
       )
       this.applyPrograms()
+      // Remembered with the preferences on every open, so the home page can offer it again.
+      this.setPrefs({
+        recent: withRecent(this.prefs.recent, {
+          id: piece.id,
+          title: piece.title,
+          composer: piece.composer,
+          at: Date.now(),
+          ...(file ? { file: piece.file } : {}),
+        }),
+      })
     } catch (e) {
-      if (!request.signal.aborted) this.error = `Could not load ${piece.title}: ${(e as Error).message}`
+      if (!request.signal.aborted) this.error = `Could not ${file ? `open ${piece.file}` : `load ${piece.title}`}: ${(e as Error).message}`
+      // The toolkit is shared: put back the score that is still open, or the staff would go blank.
+      if (replaced && this.tk && this.loaded) loadInto(this.tk, this.loaded.data, this.loaded.file)
     } finally {
       if (this.loadRequest === request) {
         this.loadRequest = null
@@ -694,7 +855,10 @@ export class Session extends Emitter<Events> {
   }
 
   restart(): void {
-    if (this.engine) this.seek(this.engine.rangeStart())
+    if (!this.engine) return
+    this.seek(this.engine.rangeStart())
+    this.pedalLog = []
+    this.pedalAtStart = this.sustained
   }
 
   seekMeasure(delta: number): void {

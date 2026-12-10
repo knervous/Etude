@@ -156,3 +156,36 @@ describe.skipIf(!hasLibrary)('buildScore on library pieces', () => {
   })
 })
 
+
+describe('pedal marks', () => {
+  const note = (step: string, oct: number, staff: number) =>
+    `<note><pitch><step>${step}</step><octave>${oct}</octave></pitch><duration>4</duration><voice>${staff}</voice><type>quarter</type><staff>${staff}</staff></note>`
+  const ped = (type: string) =>
+    `<direction placement="below"><direction-type><pedal type="${type}" line="no" sign="yes"/></direction-type><staff>2</staff></direction>`
+  const bar = (n: number, lower: string, attrs = '') =>
+    `<measure number="${n}">${attrs}${note('C', 5, 1)}${note('D', 5, 1)}${note('E', 5, 1)}<backup><duration>12</duration></backup>${lower}</measure>`
+  const attrs = '<attributes><divisions>4</divisions><time><beats>3</beats><beat-type>4</beat-type></time><staves>2</staves>' +
+    '<clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes>' +
+    '<direction><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>120</per-minute></metronome></direction-type><sound tempo="120"/></direction>'
+  const xml = (bars: string) => `<?xml version="1.0"?><score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list><part id="P1">${bars}</part></score-partwise>`
+
+  it('reads a press, a change and a release as spans in score time', async () => {
+    const score = await fromXml(xml(
+      bar(1, `${ped('start')}${note('C', 3, 2)}<forward><duration>4</duration></forward>${ped('change')}${note('G', 3, 2)}`, attrs) +
+      bar(2, `${note('C', 3, 2)}${note('E', 3, 2)}${note('G', 3, 2)}${ped('stop')}`),
+    ))
+    // 120 bpm: a beat is 500 ms. Press on beat 1, change on beat 3, release at the end of bar 2.
+    expect(score.pedal.map((s) => [s.part, Math.round(s.onMs), Math.round(s.offMs / 50) * 50])).toEqual([
+      [0, 0, 1000],
+      [0, 1000, 2950],
+    ])
+  })
+
+  it('holds a press with no release to the end and ignores a score without marks', async () => {
+    const held = await fromXml(xml(bar(1, `${ped('start')}${note('C', 3, 2)}${note('E', 3, 2)}${note('G', 3, 2)}`, attrs)))
+    expect(held.pedal).toHaveLength(1)
+    expect(held.pedal[0].offMs).toBeGreaterThanOrEqual(held.endMs)
+    const none = await fromXml(xml(bar(1, `${note('C', 3, 2)}${note('E', 3, 2)}${note('G', 3, 2)}`, attrs)))
+    expect(none.pedal).toEqual([])
+  })
+})

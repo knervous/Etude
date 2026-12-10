@@ -115,6 +115,7 @@ export interface Contact {
   id: string
   pitch: number
   finger: Finger
+  octave: boolean
   on: number
   off: number
   /** Where the finger meets the key (top surface). */
@@ -242,12 +243,15 @@ export function planHand(side: Side, staves: number[], notes: HandNote[], finger
     const wrist = fitWrist(played, fingers, reference, profile, params)
     positions.push({ from: played[0].onMs, to: played[played.length - 1].onMs, wrist, leave: played[0].onMs, arrive: played[0].onMs })
     for (const s of played) {
+      const octave = thumbOctave(s, fingers)
       for (const n of s.notes) {
         const finger = fingers.get(n.id)
         if (!finger) continue
-        const at = touchPoint(n.pitch, finger, wrist, reference, profile, params)
+        const at = octave
+          ? octaveTouch(n.pitch, finger, octave, profile, params)
+          : touchPoint(n.pitch, finger, wrist, reference, profile, params)
         const c: Contact = {
-          id: n.id, pitch: n.pitch, finger, on: n.onMs, off: n.offMs, at, drop: keyDrop(at.z), between: !isBlack(n.pitch) && at.z < WHITE_FRONT, position: k, ioi: s.onMs - lastOnset,
+          id: n.id, pitch: n.pitch, finger, octave: octave !== undefined, on: n.onMs, off: n.offMs, at, drop: keyDrop(at.z), between: !isBlack(n.pitch) && at.z < WHITE_FRONT, position: k, ioi: s.onMs - lastOnset,
           start: 0, delay: 0, peak: 0, over: 0, lift: 0, ready: { x: 0, y: 0, z: 0 }, atIn: { x: 0, y: 0, z: 0 }, readyIn: { x: 0, y: 0, z: 0 }, rise: 0, high: 0, cap: Infinity, clear: 0, up: 0, rest: { x: 0, y: 0, z: 0 }, offIn: { x: 0, y: 0, z: 0 }, settle: 0,
         }
         contacts.push(c)
@@ -291,13 +295,20 @@ export function planHand(side: Side, staves: number[], notes: HandNote[], finger
     if (!short.size) break
     for (const k of short) lend[k] = pass === 3 ? 0 : lend[k] / 2
   }
-  // A held note is let go once the hand has moved too far on to keep the finger on it: the note may sound
-  // on (in the score or on the pedal) but the finger cannot stay behind.
+  // A held note is let go once the hand has moved too far on to keep the finger on it (or has advanced so
+  // far inward past a front white key that the finger's PIP knuckle would overhang into the black keys):
+  // the note may sound on (in the score or on the pedal) but the finger cannot stay behind.
   for (const c of contacts) {
     const fit = strain(track, positions[c.position].wrist, c.finger, bottomOf(c))
+    const frontWhite = !isBlack(c.pitch) && !c.between && c.finger !== 1
     const step = 8 * tempo
     for (let t = c.on + step; t < c.off; t += step) {
-      if (strain(track, wristAt(track, t), c.finger, bottomOf(c)) > Math.max(4, fit + 3)) {
+      const w = wristAt(track, t)
+      const root = rootOf(track, w, c.finger, { x: 0, y: 0, z: 0 })
+      // The outside fingers of an octave are already aiming at the front of the key, near its
+      // inside edge. Keep contact while the finger still points forward from its knuckle.
+      const crowded = frontWhite && c.at.z - root.z > (c.octave ? -5 : -20)
+      if (crowded || strain(track, w, c.finger, bottomOf(c)) > Math.max(4, fit + 3)) {
         c.off = Math.max(c.on + 20 * tempo, t - step)
         break
       }
@@ -326,14 +337,48 @@ function impliedX(slice: Slice, fingers: Fingers, reference: Record<Finger, { x:
 /**
  * Splits the onsets into hand positions: a new one starts where the hand must shift or may lift, or where
  * one finger would have to play keys further apart than it can swing to from one place (see `sideways`).
+ *
+ * Broken chords, arpeggios and rocking octaves (e.g. left-hand 5–1–5–1 or 5–2–1–2) stay in ONE stationary
+ * stretched position without bouncing the wrist back and forth, provided fingers remain in anatomical pitch
+ * order (no thumb-under/finger crossing) and one fitted wrist reaches every key in the group comfortably.
  */
 function groupPositions(slices: Slice[], fingers: Fingers, reference: Record<Finger, { x: number; z: number }>, profile: HandProfile, params: MotionParams): number[][] {
+  const side: Side = reference[5].x > reference[1].x ? 'right' : 'left'
+  const sign = side === 'right' ? 1 : -1
+  const hand = { profile, reference, side }
   const swing = {} as Record<Finger, number>
   for (const f of FINGERS) {
     const r = profile.root[f]
     const length = Math.hypot(Math.hypot(profile.reference[f].x - r.x, profile.reference[f].z - r.z), profile.wristHeight + r.y)
     swing[f] = sideways(profile, f, length) * (Math.sin(profile.spread[f][0]) + Math.sin(profile.spread[f][1]))
   }
+
+  /** True when the candidate finger->[minX, maxX] ranges keep natural anatomical finger order (no crossing). */
+  const inOrder = (map: Map<Finger, [number, number]>): boolean => {
+    const ordered = [...map.entries()].sort((a, b) => sign * (a[0] - b[0]))
+    for (let i = 0; i + 1 < ordered.length; i++) {
+      // Lower-side finger's rightmost key must stay strictly left of higher-side finger's leftmost key.
+      if (ordered[i][1][1] >= ordered[i + 1][1][0] - 4) return false
+    }
+    return true
+  }
+
+  /** True when one stationary stretched wrist reaches every unique (finger, pitch) in `indices` comfortably. */
+  const fitsStretched = (indices: number[]): boolean => {
+    const played = indices.map((idx) => slices[idx])
+    const w = fitWrist(played, fingers, reference, profile, params)
+    for (const s of played) {
+      const octave = thumbOctave(s, fingers)
+      for (const n of s.notes) {
+        const f = fingers.get(n.id)
+        if (!f) continue
+        const at = octave ? octaveTouch(n.pitch, f, octave, profile, params) : nominalTouch(n.pitch, f, profile, params)
+        if (strain(hand, w, f, { x: at.x, y: at.y - keyDrop(at.z), z: at.z }) > 4.5) return false
+      }
+    }
+    return true
+  }
+
   const groups: number[][] = []
   let lo = Infinity
   let hi = -Infinity
@@ -344,6 +389,9 @@ function groupPositions(slices: Slice[], fingers: Fingers, reference: Record<Fin
     if (x === null) return
     const prev = current.length ? slices[current[current.length - 1]] : null
     const rested = prev !== null && prev.notes.every((n) => n.offMs <= s.onMs - params.restMs) && s.held.length === 0
+    const oldOctave = prev && thumbOctave(prev, fingers)
+    const newOctave = thumbOctave(s, fingers)
+    const changesDepth = oldOctave && newOctave && isBlack(oldOctave) !== isBlack(newOctave)
     const nlo = Math.min(lo, x)
     const nhi = Math.max(hi, x)
     const nkeys = new Map(keys)
@@ -356,7 +404,19 @@ function groupPositions(slices: Slice[], fingers: Fingers, reference: Record<Fin
       nkeys.set(f, [Math.min(a, k), Math.max(b, k)])
       if (Math.max(b, k) - Math.min(a, k) > swing[f]) spread = true
     }
-    if (current.length && (nhi - nlo > params.positionSlack || rested || spread)) {
+    let split = false
+    if (current.length) {
+      if (rested || changesDepth || spread || !inOrder(nkeys)) {
+        split = true
+      } else if (nhi - nlo > params.positionSlack) {
+        // Beyond relaxed slack: still keep in one stationary position (e.g. broken octaves / arpeggios)
+        // if every finger stays on its own key zone (no whole-hand shift) and one wrist reaches all keys.
+        const maxFingerDrift = Math.max(...[...nkeys.values()].map(([a, b]) => b - a))
+        const spanAll = Math.max(...[...nkeys.values()].map(([, b]) => b)) - Math.min(...[...nkeys.values()].map(([a]) => a))
+        split = maxFingerDrift > 28 || spanAll > 195 || !fitsStretched([...current, i])
+      }
+    }
+    if (split) {
       groups.push(current)
       current = []
       lo = hi = x
@@ -387,6 +447,26 @@ export function turn(x: number, z: number, yaw: number): { x: number; z: number 
 function nominalTouch(pitch: number, f: Finger, profile: HandProfile, params: MotionParams): Point {
   const black = isBlack(pitch)
   return { x: keyCenter(pitch), y: black ? KEYS.blackHeight : 0, z: black ? BLACK_FRONT - params.blackContact : -profile.whiteDepth[f] }
+}
+
+function thumbOctave(slice: Slice, fingers: Fingers): number | undefined {
+  if (slice.notes.length !== 2) return
+  const [a, b] = slice.notes
+  const fa = fingers.get(a.id)
+  const fb = fingers.get(b.id)
+  if (Math.abs(b.pitch - a.pitch) === 12 && (fa === 1 && (fb === 4 || fb === 5) || fb === 1 && (fa === 4 || fa === 5))) {
+    return Math.min(a.pitch, b.pitch)
+  }
+}
+
+/** Leave room at the sides of each cap and bring the two points of contact closer together. */
+function octaveTouch(pitch: number, f: Finger, low: number, profile: HandProfile, params: MotionParams): Point {
+  const p = nominalTouch(pitch, f, profile, params)
+  const black = isBlack(pitch)
+  const inset = black ? 2.8 : Math.min(f === 1 ? 5 : 6.3, (KEYS.whitePitch - KEYS.whiteGap) / 2 - 0.65 * profile.tipHalf[f])
+  p.x += (pitch === low ? 1 : -1) * inset
+  p.z = black ? p.z - (f === 1 ? 0 : 3) : f === 1 ? -22 : -39
+  return p
 }
 
 /** How far ahead of its lowest point a fingertip reaches, and the width of the soft edge of a black key in `terrain`, mm. */
@@ -422,13 +502,18 @@ function touchPoint(pitch: number, f: Finger, wrist: WristPose, reference: Recor
   const z = Math.min(-8, Math.max(-(KEYS.whiteLength - 12), wrist.z + r.z))
   const [lo, hi] = whiteGap(pitch)
   const fits = (hi - lo) / 2 >= profile.tipHalf[f] + 0.3
+  const cand = { ...p }
   if (z >= WHITE_FRONT - 6 || !fits) {
-    p.z = Math.max(z, WHITE_FRONT)
+    cand.z = Math.max(z, WHITE_FRONT)
   } else {
-    p.z = z
-    p.x = (lo + hi) / 2
+    cand.z = z
+    cand.x = (lo + hi) / 2
   }
-  return p
+  // Never push a stretched finger (e.g. pinky/thumb in an octave) deeper onto a white key if that increases reach strain.
+  const hand = { profile, reference, side: (reference[5].x > reference[1].x ? 'right' : 'left') as Side }
+  const sNom = strain(hand, wrist, f, { x: p.x, y: p.y - keyDrop(p.z), z: p.z })
+  const sCand = strain(hand, wrist, f, { x: cand.x, y: cand.y - keyDrop(cand.z), z: cand.z })
+  return sCand > sNom + 1.5 ? p : cand
 }
 
 /** Weights of the fingers in the wrist fit: how little each one gives laterally from its posture. */
@@ -469,17 +554,20 @@ export function strain(track: Pick<HandTrack, 'profile' | 'reference' | 'side'>,
 
 /** Weighted least-squares wrist placement (x, z, yaw) for the keys of one position. */
 export function fitWrist(played: Slice[], fingers: Fingers, reference: Record<Finger, { x: number; z: number }>, profile: HandProfile, params: MotionParams): WristPose {
-  const src: Array<{ x: number; z: number; w: number; f: Finger }> = []
+  const src: Array<{ x: number; z: number; w: number; f: Finger; outer: boolean }> = []
   const dst: Array<{ x: number; y: number; z: number }> = []
   let black = 0
+  let hasOctave = false
   for (const slice of played) {
+    const octave = thumbOctave(slice, fingers)
+    hasOctave ||= octave !== undefined
     for (const n of slice.notes) {
       const f = fingers.get(n.id)
       if (!f) continue
-      const at = nominalTouch(n.pitch, f, profile, params)
+      const at = octave ? octaveTouch(n.pitch, f, octave, profile, params) : nominalTouch(n.pitch, f, profile, params)
       // Stiffer fingers decide where the hand sits; the thumb, which abducts furthest, gives most in a
       // stretch, so an octave is spread between thumb and little finger by what each can do.
-      src.push({ ...reference[f], w: STIFFNESS[f], f })
+      src.push({ ...reference[f], w: STIFFNESS[f], f, outer: octave !== undefined && f !== 1 })
       dst.push({ x: at.x, y: at.y - keyDrop(at.z), z: at.z })
       if (isBlack(n.pitch)) black++
     }
@@ -508,7 +596,8 @@ export function fitWrist(played: Slice[], fingers: Fingers, reference: Record<Fi
     cross += p.w * (a.x * b.z - a.z * b.x)
   })
   const raw = dot || cross ? Math.atan2(cross, dot) : 0
-  const yaw = Math.max(-params.maxYaw, Math.min(params.maxYaw, raw * 0.5))
+  const yawLimit = hasOctave ? Math.min(params.maxYaw, 10 * deg) : params.maxYaw * 2
+  const yaw = Math.max(-yawLimit / 2, Math.min(yawLimit / 2, raw * 0.5))
   const r = turn(ms.x, ms.z, yaw)
   const wrist: WristPose = {
     x: md.x - r.x,
@@ -526,21 +615,29 @@ export function fitWrist(played: Slice[], fingers: Fingers, reference: Record<Fi
   // A thumb or little finger on a black key takes the hand into the keys (Parncutt et al. 1997, p.359).
   const outerOnBlack = played.some((s) => s.notes.some((n) => isBlack(n.pitch) && (fingers.get(n.id) === 1 || fingers.get(n.id) === 5)))
   if (outerOnBlack) {
-    const inward = turn(0, -params.outerBlackIn, wrist.yaw)
+    const inward = turn(0, -params.outerBlackIn * (hasOctave ? 0.35 : 1), wrist.yaw)
     wrist.x += inward.x
     wrist.z += inward.z
   }
   const fit = { ...wrist }
   const hand = { profile, reference, side: (reference[5].x > reference[1].x ? 'right' : 'left') as Side }
+  const sign = hand.side === 'right' ? 1 : -1
   const cost = (w: WristPose) => {
     let c = 0
     dst.forEach((target, i) => {
-      c += strain(hand, w, src[i].f, target) ** 2
+      const { f, outer } = src[i]
+      c += strain(hand, w, f, target) ** 2
+      if (outer) {
+        // Bring the whole hand out from a black-key octave so the outside finger can point forward.
+        const root = profile.root[f]
+        const knuckleZ = w.z + turn(sign * root.x, root.z, w.yaw).z
+        c += Math.max(0, target.z + 7 - knuckleZ) ** 2
+      }
     })
     const dyaw = (w.yaw - fit.yaw) * 160
     return c + 0.02 * ((w.x - fit.x) ** 2 + (w.z - fit.z) ** 2 + 4 * (w.y - fit.y) ** 2 + dyaw * dyaw)
   }
-  const allowed = (w: WristPose) => w.y >= fit.y - params.maxDrop && w.y <= fit.y && Math.abs(w.yaw) <= params.maxYaw * 2
+  const allowed = (w: WristPose) => w.y >= fit.y - params.maxDrop && w.y <= fit.y && Math.abs(w.yaw) <= yawLimit
   const descend = (from: WristPose, steps: number[]) => {
     const at = { ...from }
     let best = cost(at)
@@ -576,7 +673,7 @@ export function fitWrist(played: Slice[], fingers: Fingers, reference: Record<Fi
       for (let dz = -64; dz <= 16; dz += 8) {
         for (let dy = -params.maxDrop; dy <= 0; dy += params.maxDrop / 4) {
           for (let a = -8; a <= 8; a++) {
-            const trial = { ...fit, x: fit.x + dx, z: fit.z + dz, y: fit.y + dy, yaw: (a / 8) * params.maxYaw * 2 }
+            const trial = { ...fit, x: fit.x + dx, z: fit.z + dz, y: fit.y + dy, yaw: (a / 8) * yawLimit }
             const c = cost(trial)
             if (c < low - 1e-9) {
               low = c
@@ -911,7 +1008,7 @@ function release(track: HandTrack, c: Contact, rise: number): void {
   for (let t = c.off + 4 * tempo; t < c.off + rise; t += 4 * tempo) {
     const m = wristAt(track, t)
     if (Math.hypot(m.x - w.x, m.z - w.z) > 4) {
-      rise = Math.max(25 * tempo, t - c.off)
+      rise = Math.max((c.between ? 18 : 25) * tempo, t - c.off)
       break
     }
   }
@@ -942,7 +1039,7 @@ function clearWays(track: HandTrack, f: Finger): void {
   const { params, profile, tempo } = track
   const list = track.byFinger[f]
   const half = profile.tipHalf[f]
-  const at: Moment = { p: { x: 0, y: 0, z: 0 }, phase: 'idle', white: 1, skip: SKIP, next: null, nextDepth: 0, prev: null, prevDepth: 0 }
+  const at: Moment = { p: { x: 0, y: 0, z: 0 }, phase: 'idle', engagement: 0, white: 1, skip: SKIP, next: null, nextDepth: 0, prev: null, prevDepth: 0 }
   const root: Point = { x: 0, y: 0, z: 0 }
   // Every few ms (a black key's side is passed in a few), at most 60 a way.
   const steps = (from: number, to: number) => Math.max(10, Math.min(60, Math.ceil((to - from) / (4 * tempo))))
@@ -1101,6 +1198,10 @@ export interface HandFrame {
   down: Array<{ pitch: number; depth: number }>
   /** What each finger is doing (for diagnostics). */
   phase: Record<Finger, Phase>
+  /** How far each finger is depressing its key, including attack and release. */
+  pressure: Record<Finger, number>
+  /** Smoothly rises on approach and falls as a finger leaves a key. */
+  engagement: Record<Finger, number>
 }
 
 const _rest: Point = { x: 0, y: 0, z: 0 }
@@ -1111,6 +1212,7 @@ const _at: Point = { x: 0, y: 0, z: 0 }
 interface Moment {
   p: Point
   phase: Phase
+  engagement: number
   /** How much the white keys' floor counts (0 while the finger is let down onto a key). */
   white: number
   /** The keys it may touch (see `clearOf`); valid until the next call. */
@@ -1122,7 +1224,7 @@ interface Moment {
   prevDepth: number
 }
 
-const _now: Moment = { p: { x: 0, y: 0, z: 0 }, phase: 'idle', white: 1, skip: SKIP, next: null, nextDepth: 0, prev: null, prevDepth: 0 }
+const _now: Moment = { p: { x: 0, y: 0, z: 0 }, phase: 'idle', engagement: 0, white: 1, skip: SKIP, next: null, nextDepth: 0, prev: null, prevDepth: 0 }
 
 /** Where one finger's path puts its tip at time t (with the wrist at `wrist`), before the keys' floor. */
 function fingerAt(track: HandTrack, f: Finger, t: number, wrist: WristPose, out: Moment): Moment {
@@ -1133,6 +1235,7 @@ function fingerAt(track: HandTrack, f: Finger, t: number, wrist: WristPose, out:
   const next = list[j]
   const prev = list[j - 1]
   out.phase = 'idle'
+  out.engagement = 0
   out.next = out.prev = null
   out.nextDepth = out.prevDepth = 0
 
@@ -1175,9 +1278,11 @@ function fingerAt(track: HandTrack, f: Finger, t: number, wrist: WristPose, out:
     out.prevDepth = Math.min(1, Math.max(0, (prev.at.y - p.y) / prev.drop))
     wB = minJerk((t - prev.off) / (prev.up - prev.off))
     out.phase = 'release'
+    out.engagement = 1 - wB
   }
   let wA = 1
   if (next && t > next.start) {
+    out.engagement = Math.max(out.engagement, minJerk((t - next.start) / (next.peak - next.start)))
     // Over to the point above the key, and down through the key to its bottom, settling over it on the
     // way. At first the key is where the hand will hold it at the onset, carried by the hand; from half
     // way that gives way to the key itself, so the finger is over the key, not sliding, as it strikes.
@@ -1219,7 +1324,14 @@ function fingerAt(track: HandTrack, f: Finger, t: number, wrist: WristPose, out:
 export function sampleHand(track: HandTrack, t: number, out?: HandFrame): HandFrame {
   const { params, profile } = track
   const wrist = wristAt(track, t)
-  const frame: HandFrame = out ?? { wrist, tips: { 1: { x: 0, y: 0, z: 0 }, 2: { x: 0, y: 0, z: 0 }, 3: { x: 0, y: 0, z: 0 }, 4: { x: 0, y: 0, z: 0 }, 5: { x: 0, y: 0, z: 0 } }, down: [], phase: { 1: 'idle', 2: 'idle', 3: 'idle', 4: 'idle', 5: 'idle' } }
+  const frame: HandFrame = out ?? {
+    wrist,
+    tips: { 1: { x: 0, y: 0, z: 0 }, 2: { x: 0, y: 0, z: 0 }, 3: { x: 0, y: 0, z: 0 }, 4: { x: 0, y: 0, z: 0 }, 5: { x: 0, y: 0, z: 0 } },
+    down: [],
+    phase: { 1: 'idle', 2: 'idle', 3: 'idle', 4: 'idle', 5: 'idle' },
+    pressure: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
+    engagement: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
+  }
   frame.wrist = wrist
   frame.down.length = 0
   for (const f of FINGERS) {
@@ -1233,6 +1345,8 @@ export function sampleHand(track: HandTrack, t: number, out?: HandFrame): HandFr
     tip.y = smax(now.p.y, floor, EDGE)
     tip.z = now.p.z
     frame.phase[f] = now.phase
+    frame.pressure[f] = Math.max(now.nextDepth, now.prevDepth)
+    frame.engagement[f] = now.engagement
   }
   return frame
 }

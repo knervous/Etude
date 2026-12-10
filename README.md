@@ -55,9 +55,9 @@ MIDI ─► input/input.ts ─► session.ts ─► practice/engine.ts
 | [OpenTiles catalogue](https://github.com/KunalGehlot/OpenTiles/tree/main/catalogue) | MusicXML | CC0 |
 | [OpenScore Lieder](https://github.com/OpenScore/Lieder) | MXL | CC0 |
 | [GeneralUser GS](https://github.com/spessasus/SpessaSynth/tree/master/soundfonts) | SF3 | GeneralUser GS |
-| ["Anatomically Accurate Rigged Hand Model for XR"](https://skfb.ly/pGyDE) by Do_Neuroscience | glTF | [CC BY-NC 4.0](http://creativecommons.org/licenses/by-nc/4.0/) |
+| [Salamander Grand Piano](https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html) by Alexander Holm, reduced and compressed for Étude (`tools/build-grand-sf3.mjs`) | SF3 | CC-BY 3.0 |
 
-Étude renders scores with Verovio (LGPL-3.0) and plays GeneralUser GS by S. Christian Collins through SpessaSynth (Apache-2.0). The hands view draws the hand model with three.js (MIT). See [third-party license notices](public/third-party-notices.txt) for the bundled notices.
+Étude renders scores with Verovio (LGPL-3.0) and plays GeneralUser GS by S. Christian Collins through SpessaSynth (Apache-2.0). The hands view draws the procedural Blender hand pair (`tools/build-hands.py` → `public/hand.glb`) with three.js (MIT). See [third-party license notices](public/third-party-notices.txt) for the bundled notices.
 
 The Grunewald cover is a photograph by A Goddard, cropped for the landing page. [Original photograph](https://www.pexels.com/photo/high-angle-shot-of-a-piano-s-keys-7196914/) · [Pexels license](https://www.pexels.com/license/)
 

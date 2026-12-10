@@ -77,6 +77,16 @@ async function access(request, env, url) {
   return issueSession(token, env, url.hostname)
 }
 
+const TEXT_MEDIA = /\.(?:json|musicxml)$/
+
+function acceptsGzip(request) {
+  return (request.headers.get('Accept-Encoding') ?? '').split(',').some((part) => {
+    const [coding, ...params] = part.trim().toLowerCase().split(';')
+    const q = params.map((p) => p.trim()).find((p) => p.startsWith('q='))
+    return (coding === 'gzip' || coding === '*') && (!q || Number(q.slice(2)) > 0)
+  })
+}
+
 function byteRange(header, size) {
   const match = /^bytes=(\d{0,16})-(\d{0,16})$/.exec(header)
   if (!match || !(match[1] || match[2]) || size === 0) return null
@@ -111,6 +121,15 @@ async function media(request, env, path) {
   const headers = new Headers()
   object.writeHttpMetadata(headers)
   for (const [name, value] of Object.entries(noCache)) headers.set(name, value)
+  // Scores and the catalogue are text and shrink to a tenth or less; Cloudflare does not compress the MusicXML
+  // type by itself, so the worker gzips them. Whole responses only: a byte range keeps the stored bytes.
+  if (TEXT_MEDIA.test(key)) headers.set('Vary', 'Accept-Encoding')
+  if (request.method === 'GET' && !range && TEXT_MEDIA.test(key) && acceptsGzip(request)) {
+    headers.set('Content-Encoding', 'gzip')
+    headers.set('ETag', 'W/' + object.httpEtag)
+    const body = new Response(object.body).body.pipeThrough(new CompressionStream('gzip'))
+    return new Response(body, { status: 200, headers, encodeBody: 'manual' })
+  }
   headers.set('ETag', object.httpEtag)
   headers.set('Accept-Ranges', 'bytes')
   headers.set('Content-Length', String(range?.length ?? object.size))

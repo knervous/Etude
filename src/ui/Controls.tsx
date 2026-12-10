@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { GRAND_SIZE } from '../audio/synth'
 import { barShort } from '../score/types'
 import type { Prefs, Session } from '../session'
 import { CloseIcon, LoopIcon, MetronomeIcon } from './icons'
@@ -295,22 +296,25 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
         </Switch>
         <div className="instrument-picker">
           <strong>{session.instrument?.preset ?? 'Built-in piano'}</strong>
-          <p className="muted small">{session.instrument?.file ?? 'Import a local .sf2 or .sf3 instrument.'}</p>
+          <p className="muted small">{session.instrument?.file ?? 'GeneralUser GS. Choose the concert grand, or import a local .sf2 or .sf3 instrument.'}</p>
           <input ref={soundFont} type="file" accept=".sf2,.sf3" aria-label="SoundFont file" hidden onChange={(event) => {
             const file = event.currentTarget.files?.[0]
             event.currentTarget.value = ''
             if (file) void session.useLocalInstrument(file)
           }} />
           <div className="instrument-actions">
-            <button type="button" className="chip" disabled={session.instrumentLoading} onClick={() => soundFont.current?.click()}>
-              {session.instrumentLoading ? 'Loading instrument…' : 'Import SoundFont'}
+            <button type="button" className="chip" disabled={session.instrumentLoading || session.instrument?.kind === 'grand'}
+              aria-pressed={session.instrument?.kind === 'grand' || (prefs.grand && !session.audioReady)}
+              title="Salamander Grand Piano, a sampled Yamaha C5. Other parts and the clicks keep the built-in sounds. Remembered for next time."
+              onClick={() => void session.useLocalInstrument('grand')}>
+              {session.grandProgress !== null
+                ? `Loading concert grand… ${Math.floor(session.grandProgress * 100)}%`
+                : prefs.grand && !session.audioReady ? 'Concert grand · loads with the sound'
+                : session.synth?.hasGrand ? 'Concert grand' : `Concert grand · ${GRAND_SIZE}`}
             </button>
-            {import.meta.env.DEV && (
-              <button type="button" className="chip" disabled={session.instrumentLoading || session.instrument?.kind === 'cmajor'}
-                aria-pressed={session.instrument?.kind === 'cmajor'} onClick={() => void session.useLocalInstrument('cmajor')}>
-                Cmajor Piano (Wasm)
-              </button>
-            )}
+            <button type="button" className="chip" disabled={session.instrumentLoading} onClick={() => soundFont.current?.click()}>
+              {session.instrumentLoading && session.grandProgress === null ? 'Loading instrument…' : 'Import SoundFont'}
+            </button>
             {session.instrument && (
               <button type="button" className="chip" disabled={session.instrumentLoading} onClick={() => void session.useLocalInstrument()}>
                 Use built-in piano

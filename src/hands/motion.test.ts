@@ -34,6 +34,11 @@ describe('motion', () => {
     expect(v(0.9999)).toBeLessThan(0.01)
   })
 
+  test('left-hand broken octaves and 1-5-8 arpeggios stay in one stationary hand position', () => {
+    const broken = plan('left', line('o', [36, 48, 36, 48, 36, 43, 48, 43, 36, 48], 180))
+    expect(broken.positions).toHaveLength(1)
+  })
+
   for (const [name, side, notes] of pieces) {
     describe(name, () => {
       const track = plan(side, notes)

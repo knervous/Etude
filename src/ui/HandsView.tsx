@@ -1,19 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
-import { Vector3, type MeshStandardMaterial } from 'three'
+import type { MeshStandardMaterial } from 'three'
 import handUrl from '../../public/hand.glb?url'
-import { solveFinger } from '../hands/ik'
+import { poseHand } from '../hands/pose'
 import { keyCenter, KEYS } from '../hands/keyboard'
 import { planPerformance, sampleHand, type HandFrame, type PerformancePlan } from '../hands/motion'
 import { handScale, measureProfile, type HandProfile } from '../hands/profile'
-import { loadHands, type Finger, type HandRig, type Side } from '../hands/rig'
-import { HandsScene, placeHand } from '../hands/scene'
+import { loadHands, type HandRig, type Side } from '../hands/rig'
+import { HandsScene } from '../hands/scene'
 import { handOf } from '../score/build'
 import type { Score } from '../score/types'
 import type { Prefs, Session } from '../session'
 import { attachNotePointer } from './notePointer'
 import { SKIN } from './skin'
 
-const FINGERS: Finger[] = [1, 2, 3, 4, 5]
 const HELD = { match: '#22c55e', wrong: '#ef4444', ignored: '#94a3b8' } as const
 /** The next keys (with the targets setting), the stuck hint, and accompaniment in the keys-only view. */
 const NEXT = { right: '#5b8def', left: '#b07cf7', single: '#38bdf8' } as const
@@ -117,6 +116,8 @@ export default function HandsView({ session, kind = 'hands' }: { session: Sessio
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const sceneRef = useRef<HandsScene | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** What the view is still getting ready, shown over it until the first frame and while the hands load. */
+  const [busy, setBusy] = useState<string | null>('Setting up the 3D keyboard…')
   const { prefs } = session
   const showHands = kind === 'hands' || (notes && prefs.rollHands)
   const set = (patch: Partial<Prefs>) => session.setPrefs(patch)
@@ -134,6 +135,15 @@ export default function HandsView({ session, kind = 'hands' }: { session: Sessio
     let profileSize = ''
     let disposed = false
     let dirty = true
+    let rendered = false
+    let shownBusy: string | null = 'Setting up the 3D keyboard…'
+    const say = (text: string | null) => {
+      if (text === shownBusy) return
+      shownBusy = text
+      setBusy(text)
+    }
+    // Working out the fingering blocks the page for a moment: wait two frames so the message is on screen first.
+    let planWait = 0
     view.controls.addEventListener('change', () => {
       dirty = true
     })
@@ -152,7 +162,6 @@ export default function HandsView({ session, kind = 'hands' }: { session: Sessio
     }
 
     const frames: Partial<Record<Side, HandFrame>> = {}
-    const tip = new Vector3()
     let lastKey = ''
     let snap = true
     const draw = () => {
@@ -177,11 +186,16 @@ export default function HandsView({ session, kind = 'hands' }: { session: Sessio
           profileSize = size
         }
         if (!plan || plan.score !== score || plan.part !== session.partIndex || plan.tempo !== tempo || plan.size !== size) {
-          plan = { score, part: session.partIndex, tempo, size, plan: planPerformance(score, session.partIndex, { tempo, profile, hand: size }) }
-          lastKey = ''
-          snap = true
+          if (planWait < 2) planWait++
+          else {
+            plan = { score, part: session.partIndex, tempo, size, plan: planPerformance(score, session.partIndex, { tempo, profile, hand: size }) }
+            planWait = 0
+            lastKey = ''
+            snap = true
+          }
         }
       }
+      if (rendered) say(!handsOn || error ? null : !hands ? 'Loading the hands…' : planWait > 0 ? 'Working out the fingering…' : null)
       const spans = [
         handsOn && plan ? handFraming(plan.plan, t, hiddenSide) : null,
         notes ? noteFraming(score, t, ahead, hidden) : null,
@@ -211,8 +225,7 @@ export default function HandsView({ session, kind = 'hands' }: { session: Sessio
           rig.root.visible = handsOn && !!track && !!profile && side !== hiddenSide
           if (!rig.root.visible || !track || !profile) continue
           const frame = (frames[side] = sampleHand(track, t, frames[side]))
-          placeHand(rig, frame.wrist, profile.scale)
-          for (const f of FINGERS) solveFinger(rig, f, tip.set(frame.tips[f].x, frame.tips[f].y, frame.tips[f].z))
+          poseHand(rig, track, t, frame)
           const material = rig.mesh.material as MeshStandardMaterial
           material.color.set(SKIN[p.skinTone] ?? SKIN.neutral)
           // See-through: the same hand at 50% opacity, drawn as one even layer over the keys.
@@ -239,6 +252,9 @@ export default function HandsView({ session, kind = 'hands' }: { session: Sessio
           labels: p.noteNames,
           // About 24 px (14 px of text) whatever the distance: scale = px · 2 tan(fov/2) / canvas height.
           labelScale: (24 * 2 * Math.tan((view.camera.fov * Math.PI) / 360)) / Math.max(1, canvas.clientHeight),
+          // The marked pedal, just inside the left edge of the view.
+          pedal: session.pedalOf(),
+          pedalX: view.leftEdge() + 6,
         })
         // A note lights its key while it sounds; with no hands to press them, the keys go down by themselves.
         for (const [pitch, color] of sounding) {
@@ -264,6 +280,7 @@ export default function HandsView({ session, kind = 'hands' }: { session: Sessio
       }
       view.setKeys(depth, tint)
       view.render()
+      rendered = true
     }
     const off = session.on('frame', draw)
     return () => {
@@ -294,12 +311,7 @@ export default function HandsView({ session, kind = 'hands' }: { session: Sessio
         )}
       </div>
       {error && <div className="hands-error" role="alert">{error}</div>}
-      {showHands && (
-        <a className="hands-credit" href="https://skfb.ly/pGyDE" target="_blank" rel="noreferrer"
-          title="“Anatomically Accurate Rigged Hand Model for XR” by Do_Neuroscience, licensed under CC BY-NC 4.0">
-          Hand model: Do_Neuroscience · CC BY-NC 4.0
-        </a>
-      )}
+      {busy && !error && <div className="view3d-busy" role="status"><span><i aria-hidden />{busy}</span></div>}
     </div>
   )
 }

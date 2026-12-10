@@ -1,22 +1,37 @@
-import { Bone, Group, Matrix4, MeshBasicMaterial, MeshStandardMaterial, Quaternion, SkinnedMesh, Vector3, type Object3D } from 'three'
+import { Bone, Group, MeshBasicMaterial, MeshStandardMaterial, Quaternion, SkinnedMesh, Vector3 } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 
 export type Side = 'left' | 'right'
 export type Finger = 1 | 2 | 3 | 4 | 5
 
-/** Bones of one finger, from the carpus out. The thumb's first bone is the trapezium (CMC joint). */
-export const FINGER_BONES: Record<Finger, [string, string, string, string]> = {
-  1: ['thumb_trapez', 'thumb_meta', 'thumb_prox', 'thumb_dist'],
+/**
+ * Canonical bone names of each finger, proximal to distal.
+ * The thumb is a true 3-segment anatomical chain (CMC metacarpal, MCP proximal, IP distal);
+ * fingers 2–5 each have a metacarpal plus three phalanges.
+ */
+export const FINGER_BONES: Record<Finger, string[]> = {
+  1: ['thumb_cmc', 'thumb_mcp', 'thumb_ip'],
   2: ['index_meta', 'index_prox', 'index_midd', 'index_dist'],
   3: ['midd_meta', 'midd_prox', 'midd_midd', 'midd_dist'],
   4: ['ring_meta', 'ring_prox', 'ring_midd', 'ring_dist'],
   5: ['pinky_meta', 'pinky_prox', 'pinky_midd', 'pinky_dist'],
 }
-export const WRIST_BONE = 'radius_ulna'
+export const WRIST_BONE = 'wrist'
+
+/** Strips the per-hand `L_`/`R_` bone prefix used in `public/hand.glb`. */
+export function canonicalBoneName(name: string): string {
+  return name.replace(/^[LR]_/, '')
+}
+
+/** Last (distal) bone name of finger `f`. */
+export function distalBone(f: Finger): string {
+  const chain = FINGER_BONES[f]
+  return chain[chain.length - 1]
+}
 
 export interface HandRig {
   side: Side
-  /** Place, orient and scale the hand with this. Its local frame is the model's, see `modelToHand`. */
+  /** Place, orient and scale the hand with this. Its local frame matches keyboard space (+X right, +Y up, -Z forward). */
   root: Group
   mesh: SkinnedMesh
   /**
@@ -24,8 +39,9 @@ export interface HandRig {
    * half-transparent hand, so only the hand's front surface blends and it reads as one even layer.
    */
   depthMesh: SkinnedMesh
+  /** Bones keyed by canonical name (without `L_`/`R_` prefix). */
   bones: Map<string, Bone>
-  /** Rest local rotation of every bone, after normalisation. */
+  /** Rest local rotation of every bone (canonical name). */
   rest: Map<string, Quaternion>
   /** Length of the last bone of each finger to the fingertip, in model units (measured from the mesh). */
   tipLength: Record<Finger, number>
@@ -37,13 +53,13 @@ export interface HandRig {
 }
 
 /**
- * The hand model (Do_Neuroscience, CC BY-NC 4.0) is a left hand: fingers along +Y, thumb towards -Z,
- * palm facing -X. Every finger flexes by a positive rotation about its bone's local +Z; local +Y runs
- * along the bone, so local -X is the palm side.
+ * Loads the bespoke Left + Right piano hand pair (`tools/build-hands.py` → `public/hand.glb`).
  *
- * Its rig root carries a non-uniform scale, so a bone rotating under it would stretch as it bends.
- * `normalise` bakes that scale away: every bone gets an orthonormal frame at its true position and
- * the inverse bind matrices are recomputed, so the mesh is unchanged at rest and every bone is rigid.
+ * Both hands are genuine, unit-scale, right-handed armatures in keyboard coordinates (origin at wrist,
+ * +X rising pitch, +Y dorsal/up, -Z distal along keys). Every bone's local frame is strictly orthonormal:
+ *   local +Y : distal along the bone
+ *   local +Z : palmar (flexion direction)
+ *   local +X : Y × Z  (so +rotation about local +X always flexes toward the palm on both hands)
  */
 export async function loadHands(url: string): Promise<Record<Side, HandRig>> {
   const data = await fetch(url).then((r) => {
@@ -56,27 +72,47 @@ export async function loadHands(url: string): Promise<Record<Side, HandRig>> {
 /** Builds both hands from the model's bytes (also used by the tests, which read the file directly). */
 export async function parseHands(data: ArrayBuffer): Promise<Record<Side, HandRig>> {
   const loader = new GLTFLoader()
-  const [left, right] = await Promise.all([loader.parseAsync(data.slice(0), ''), loader.parseAsync(data.slice(0), '')])
-  return { left: makeRig(left.scene, 'left'), right: makeRig(right.scene, 'right') }
+  const gltf = await loader.parseAsync(data.slice(0), '')
+  gltf.scene.updateMatrixWorld(true)
+  const leftObj = gltf.scene.getObjectByName('left_hand_rig')
+  const rightObj = gltf.scene.getObjectByName('right_hand_rig')
+  if (!leftObj || !rightObj) throw new Error('Hand model must contain left_hand_rig and right_hand_rig')
+  return {
+    left: makeRig(leftObj, 'left'),
+    right: makeRig(rightObj, 'right'),
+  }
 }
 
-function makeRig(scene: Group, side: Side): HandRig {
+function makeRig(rigNode: Group | ReturnType<Group['getObjectByName']> & object, side: Side): HandRig {
   let mesh: SkinnedMesh | null = null
-  scene.traverse((o) => {
+  rigNode.traverse((o) => {
     if ((o as SkinnedMesh).isSkinnedMesh) mesh = o as SkinnedMesh
   })
-  if (!mesh) throw new Error('Hand model has no skinned mesh')
+  if (!mesh) throw new Error(`Hand model (${side}) has no skinned mesh`)
   const skinned: SkinnedMesh = mesh
-  normalise(skinned)
-  const bones = new Map(skinned.skeleton.bones.map((b) => [b.name, b]))
-  const rest = new Map(skinned.skeleton.bones.map((b) => [b.name, b.quaternion.clone()]))
+
+  const root = new Group()
+  root.name = `${side}-hand`
+  root.add(rigNode)
+  root.updateMatrixWorld(true)
+
+  const bones = new Map<string, Bone>()
+  const rest = new Map<string, Quaternion>()
+  for (const b of skinned.skeleton.bones) {
+    const key = canonicalBoneName(b.name)
+    bones.set(key, b)
+    rest.set(key, b.quaternion.clone())
+  }
+
   skinned.material = new MeshStandardMaterial({
     color: side === 'left' ? 0xe3b49a : 0xe8bba2,
-    roughness: 0.62,
+    roughness: 0.69,
     metalness: 0,
+    vertexColors: skinned.geometry.hasAttribute('color'),
   })
   skinned.castShadow = true
   skinned.frustumCulled = false
+
   const depthMesh = new SkinnedMesh(skinned.geometry, new MeshBasicMaterial({ colorWrite: false }))
   depthMesh.bind(skinned.skeleton, skinned.bindMatrix)
   depthMesh.position.copy(skinned.position)
@@ -86,81 +122,35 @@ function makeRig(scene: Group, side: Side): HandRig {
   depthMesh.visible = false
   depthMesh.renderOrder = 10
   skinned.parent!.add(depthMesh)
-  const root = new Group()
-  root.name = `${side}-hand`
-  root.add(scene)
+
   const tips = measureTips(skinned, bones)
   return { side, root, mesh: skinned, depthMesh, bones, rest, tipLength: tips.length, tipSkin: tips.skin }
-}
-
-/** Gives every bone a rigid, orthonormal frame at its current world position and rebinds the mesh. */
-function normalise(mesh: SkinnedMesh): void {
-  const top = rootOf(mesh)
-  top.updateMatrixWorld(true)
-  const bones = mesh.skeleton.bones
-  const world = new Map<Bone, { p: Vector3; q: Quaternion }>()
-  const m = new Matrix4()
-  for (const b of bones) {
-    const e = b.matrixWorld.elements
-    const y = new Vector3(e[4], e[5], e[6]).normalize()
-    const z = new Vector3(e[8], e[9], e[10])
-    z.addScaledVector(y, -z.dot(y)).normalize()
-    const x = new Vector3().crossVectors(y, z)
-    m.makeBasis(x, y, z)
-    world.set(b, { p: new Vector3(e[12], e[13], e[14]), q: new Quaternion().setFromRotationMatrix(m) })
-  }
-  // Everything above the skeleton becomes the identity; the bones carry the whole transform.
-  for (let o: Object3D | null = bones[0].parent; o; o = o.parent) {
-    o.position.set(0, 0, 0)
-    o.quaternion.identity()
-    o.scale.set(1, 1, 1)
-  }
-  for (const b of bones) {
-    const own = world.get(b)!
-    const parent = b.parent instanceof Bone ? world.get(b.parent) : undefined
-    if (parent) {
-      const inv = parent.q.clone().invert()
-      b.position.copy(own.p).sub(parent.p).applyQuaternion(inv)
-      b.quaternion.copy(inv).multiply(own.q)
-    } else {
-      b.position.copy(own.p)
-      b.quaternion.copy(own.q)
-    }
-    b.scale.set(1, 1, 1)
-  }
-  top.updateMatrixWorld(true)
-  mesh.skeleton.calculateInverses()
-}
-
-function rootOf(o: Object3D): Object3D {
-  while (o.parent) o = o.parent
-  return o
 }
 
 /**
  * Each fingertip from the mesh: the distance from the last joint to the furthest vertex along the bone, and
  * the vertices that bound the tip from below in any playing orientation (the support points of the rigid
- * part of the last segment for directions on its palmar and distal side).
+ * part of the last segment for directions on its palmar (+z) and distal (+y) side).
  */
 function measureTips(mesh: SkinnedMesh, bones: Map<string, Bone>): { length: Record<Finger, number>; skin: Record<Finger, Float32Array> } {
   const pos = mesh.geometry.getAttribute('position')
   const idx = mesh.geometry.getAttribute('skinIndex')
   const wt = mesh.geometry.getAttribute('skinWeight')
-  const names = mesh.skeleton.bones.map((b) => b.name)
+  const names = mesh.skeleton.bones.map((b) => canonicalBoneName(b.name))
   const length = {} as Record<Finger, number>
   const skin = {} as Record<Finger, Float32Array>
   const v = new Vector3()
-  // Directions on the palmar (-x) and distal (+y) side of the bone, either side (z) included: a 9 x 9 grid.
+  // Directions on the palmar (+z) and distal (+y) side of the bone, either side (±x) included: a 9 x 9 grid.
   const dirs: Vector3[] = []
   for (let a = -30; a <= 120; a += 150 / 8) {
     for (let b = -80; b <= 80; b += 20) {
       const ar = (a * Math.PI) / 180
       const br = (b * Math.PI) / 180
-      dirs.push(new Vector3(-Math.cos(ar) * Math.cos(br), Math.sin(ar) * Math.cos(br), Math.sin(br)))
+      dirs.push(new Vector3(Math.sin(br), Math.sin(ar) * Math.cos(br), Math.cos(ar) * Math.cos(br)))
     }
   }
   for (const f of [1, 2, 3, 4, 5] as Finger[]) {
-    const last = FINGER_BONES[f][3]
+    const last = distalBone(f)
     const bone = bones.get(last)!
     const inv = bone.matrixWorld.clone().invert()
     let best = 0
@@ -172,7 +162,7 @@ function measureTips(mesh: SkinnedMesh, bones: Map<string, Bone>): { length: Rec
       v.fromBufferAttribute(pos, i).applyMatrix4(inv)
       if (v.y > best) best = v.y
       // Only vertices that move with the bone alone: the crease at the joint stretches with the joint.
-      if (w > 0.98) rigid.push(v.clone())
+      if (w > 0.96) rigid.push(v.clone())
     }
     length[f] = best
     const keep = new Set<number>()

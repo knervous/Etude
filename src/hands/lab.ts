@@ -3,11 +3,11 @@
 // test part; ?cam=x,y,z moves the camera. The readout shows, per frame, the deepest the skin goes into a key
 // it is not playing (and into its own, beyond the key's travel), the skin's stretch, and per finger its
 // phase, how far the IK falls short of its target and its joint angles.
-import { Vector3 } from 'three'
 import handUrl from '../../public/hand.glb?url'
 import { anglesOf, penetration, Skin } from './audit'
 import { fingerHand } from './fingering'
-import { resetPose, solveFinger, type SolveInfo } from './ik'
+import { resetPose, type SolveInfo } from './ik'
+import { poseHand } from './pose'
 import { keyCenter } from './keyboard'
 import { DEFAULT_PARAMS, planHand, sampleHand, type HandTrack } from './motion'
 import type { HandNote } from './notes'
@@ -76,7 +76,6 @@ loadHands(handUrl).then((hands) => {
   const [cx, cy, cz] = (params.get('cam') ?? '').split(',').map(Number)
   let framed = false
   const t0 = performance.now()
-  const target = new Vector3()
   const fmt = (v: number, d = 0) => v.toFixed(d)
   view.renderer.setAnimationLoop((now) => {
     if (view.resize() || !framed) {
@@ -96,11 +95,12 @@ loadHands(handUrl).then((hands) => {
       if (!track) continue
       const frame = sampleHand(track, t)
       const rig = hands[side]
-      placeHand(rig, frame.wrist, scale)
+      const infos: Partial<Record<Finger, SolveInfo>> = { 1: {} as SolveInfo, 2: {} as SolveInfo, 3: {} as SolveInfo, 4: {} as SolveInfo, 5: {} as SolveInfo }
+      const misses = poseHand(rig, track, t, frame, infos)
       const own: Partial<Record<Finger, number>> = {}
       for (const f of FINGERS) {
-        const d = {} as SolveInfo
-        const miss = solveFinger(rig, f, target.set(frame.tips[f].x, frame.tips[f].y, frame.tips[f].z), d)
+        const d = infos[f]!
+        const miss = misses[f]
         const a = anglesOf(rig, f)
         const c = track.byFinger[f].find((c) => c.start <= t && t <= c.up)
         if (c) own[f] = c.pitch
