@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { handOf } from '../score/build'
+import { pitchClassName } from '../score/pitch'
 import type { Session } from '../session'
 
 const BLACK = new Set([1, 3, 6, 8, 10])
@@ -17,6 +18,7 @@ const COLORS = {
 /**
  * Falling notes onto a keyboard. Time runs downwards; the line above the keys is "now".
  * With keysOnly it is just the keyboard: what you press, and the next keys if asked for.
+ * Practising one hand of a two-staff part leaves the other hand's notes out of the roll.
  */
 export function RollView({ session, keysOnly = false }: { session: Session; keysOnly?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -66,6 +68,10 @@ export function RollView({ session, keysOnly = false }: { session: Session; keys
       const step = engine.currentStep()
       const stepIds = new Set(step?.notes.map((n) => n.id))
       const sounding = new Set<number>()
+      const part = score.parts[session.partIndex]
+      const hands = session.prefs.hands
+      const hidden = !keysOnly && part?.staves.length === 2 && hands !== 'both' ? part.staves[hands === 'right' ? 1 : 0] : -1
+      const names = !keysOnly && session.prefs.noteNames
 
       // Beat lines: faint on each beat, stronger on the downbeat.
       for (const b of score.beats) {
@@ -88,7 +94,7 @@ export function RollView({ session, keysOnly = false }: { session: Session; keys
           continue
         }
         if (n.onMs + n.durMs < pos - 50) continue
-        if (n.pitch < lo || n.pitch > hi) continue
+        if (n.pitch < lo || n.pitch > hi || n.staff === hidden) continue
         const isMine = mine.has(n.staff)
         if (!isMine && n.onMs <= pos && pos < n.onMs + n.durMs) sounding.add(n.pitch)
         const [x, w] = keyRect(n.pitch)
@@ -111,6 +117,13 @@ export function RollView({ session, keysOnly = false }: { session: Session; keys
           ctx.strokeStyle = '#ffffff'
           ctx.lineWidth = 2
           ctx.stroke()
+        }
+        // The note's name as written, at its leading end, where it is wide and long enough to hold it.
+        if (names && w >= 9 && bottom - top >= 13) {
+          ctx.fillStyle = 'rgba(11, 15, 22, 0.85)'
+          ctx.font = `600 ${Math.min(11, Math.max(8, w * 0.55))}px system-ui, sans-serif`
+          ctx.textAlign = 'center'
+          ctx.fillText(pitchClassName(n.pitch, n.pname), x + w / 2, bottom - 4)
         }
       }
 

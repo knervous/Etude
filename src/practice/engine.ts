@@ -250,6 +250,10 @@ export class PracticeEngine {
     this.events.step?.(this.currentStep())
   }
 
+  coversWholePiece(): boolean {
+    return !this.settings.loop && this.stats.total > 0 && this.stats.total === this.practised.length
+  }
+
   start(realNow: number): void {
     if (this.finished) this.seek(this.rangeStart())
     this.running = true

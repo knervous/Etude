@@ -1,17 +1,23 @@
-import { useEffect, useReducer, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useReducer, useRef, useState } from 'react'
 import { featuredId, fetchMedia } from './media'
+import { learningPaths } from './learningPaths'
 import type { Mode } from './practice/engine'
 import { Session, type Hands, type PieceEntry, type Prefs, type Summary } from './session'
 import { barShort } from './score/types'
 import { BarStrip } from './ui/BarStrip'
+import { Scrubber } from './ui/Scrubber'
 import { Calibration } from './ui/Calibration'
 import { LoopChip, MetronomeToggle, Segmented, SettingsPanel, TempoControl } from './ui/Controls'
 import { HomeIcon, LibraryIcon, PauseIcon, PlayIcon, RestartIcon, SettingsIcon } from './ui/icons'
 import { Popover } from './ui/Popover'
 import { Library } from './ui/Library'
 import { RollView } from './ui/RollView'
-import { StaffView } from './ui/StaffView'
+import { PaneDivider, PipWindow, StaffPane } from './ui/Layout'
+import { lowerPaneOf, PANE_NAMES, zoomBy } from './ui/layoutPrefs'
 import { SummaryPanel } from './ui/Summary'
+
+// three.js and the hand model load only when the hands view is first opened.
+const HandsView = lazy(() => import('./ui/HandsView'))
 
 let shared: Session | null = null
 const getSession = () => {
@@ -41,7 +47,7 @@ const MODE_HINT: Record<Mode, string> = {
   listen: 'Press Space to listen. Follow the cursor and read ahead.',
 }
 
-export default function Studio({ browse, mode, onHome }: { browse: boolean; mode?: Mode; onHome: () => void }) {
+export default function Studio({ browse, mode, initialPath, onHome }: { browse: boolean; mode?: Mode; initialPath?: string; onHome: () => void }) {
   const session = getSession()
   useEffect(() => {
     if (mode) session.setPrefs({ mode })
@@ -52,14 +58,15 @@ export default function Studio({ browse, mode, onHome }: { browse: boolean; mode
   const [, refresh] = useReducer((x: number) => x + 1, 0)
   const [pieces, setPieces] = useState<PieceEntry[]>([])
   const [libraryOpen, setLibraryOpen] = useState(browse)
+  const [pathId, setPathId] = useState<string | null>(initialPath ?? null)
   const [indexError, setIndexError] = useState<string | null>(null)
   const [attempt, retryIndex] = useReducer((n: number) => n + 1, 0)
   const [shownSummary, setShownSummary] = useState<Summary | null>(null)
   const [calibrating, setCalibrating] = useState(false)
-  // Open the results panel when a full run-through finishes (loop passes get a toast instead).
-  useEffect(() => session.on('summary', (s) => {
-    if (!s.loop) setShownSummary(s)
-  }), [session])
+  const stageRef = useRef<HTMLElement>(null)
+  // Results never pop up at the end of a piece: the player decides when they are done (Finish).
+  // A learning-path lesson tracks practice while it is open.
+  useEffect(() => session.setLesson(pathId !== null), [session, pathId])
 
   useEffect(() => session.on('change', refresh), [session])
   useEffect(() => {
@@ -120,6 +127,9 @@ export default function Studio({ browse, mode, onHome }: { browse: boolean; mode
           case '\\': session.toggleLoop(); return true
           case '/': setLibraryOpen(true); return true
           case 'm': case 'M': session.setPrefs({ metronome: !session.prefs.metronome }); return true
+          case '-': case '_': zoomBy(session, -1); return true
+          case '=': case '+': zoomBy(session, 1); return true
+          case '0': session.setPrefs({ zoom: 50 }); return true
           case 'r': case 'R': {
             const order: Prefs['readAhead'][] = ['off', '1', '2', 'bar']
             session.setPrefs({ readAhead: order[(order.indexOf(p.readAhead) + 1) % order.length] })
@@ -155,6 +165,21 @@ export default function Studio({ browse, mode, onHome }: { browse: boolean; mode
     ready: midi.devices.join(', '),
   }[midi.status]
   const label = (i: number) => barShort(score?.measures[i], String(i + 1))
+  // The staff on top and a keyboard, roll or hands under it; the lower pane can float over the staff.
+  const lower = lowerPaneOf(prefs.view)
+  const floating = !!lower && prefs.pip
+  const staffPane = prefs.view !== 'roll' ? <StaffPane key="staff" session={session} /> : null
+  // The hands and the rolls are one 3D view (three.js loads when it is first opened), unless the roll is set to
+  // the flat 2D one; the plain keyboard stays 2D.
+  const rollView = prefs.view === 'both' || prefs.view === 'roll'
+  const lowerPane = rollView && prefs.rollStyle === '2d' ? <RollView key="lower" session={session} />
+    : prefs.view === 'hands' || rollView
+    ? (
+      <Suspense key="lower" fallback={<div className="hands-view loading" role="status">Loading 3D keyboard…</div>}>
+        <HandsView session={session} notes={prefs.view !== 'hands'} />
+      </Suspense>
+    )
+    : prefs.view === 'keys' ? <RollView key="lower" session={session} keysOnly /> : null
 
   return (
     <div className="app">
@@ -209,6 +234,14 @@ export default function Studio({ browse, mode, onHome }: { browse: boolean; mode
         <TempoControl session={session} />
         <MetronomeToggle session={session} />
         <LoopChip session={session} />
+        {session.tracking && (
+          <button className="chip finish" onClick={() => {
+            const s = session.finishRun()
+            if (s) setShownSummary(s)
+          }} title="Done with this piece for now: save the run and see how it went">
+            Finish
+          </button>
+        )}
         {midi.status === 'ready' && (
           <button className={`chip ${prefs.echo ? 'on' : ''}`} aria-pressed={prefs.echo}
             onClick={() => {
@@ -226,9 +259,17 @@ export default function Studio({ browse, mode, onHome }: { browse: boolean; mode
       </header>
 
       <BarStrip session={session} />
-      <main className={`stage view-${prefs.view}`}>
-        {prefs.view !== 'roll' && <StaffView session={session} />}
-        {prefs.view !== 'staff' && <RollView session={session} keysOnly={prefs.view === 'keys'} />}
+      <Scrubber session={session} />
+      <main ref={stageRef} className={`stage view-${prefs.view} ${lower ? (floating ? 'floating' : 'split') : 'single'}`}
+        style={lower && !floating ? { '--lower': `${prefs.panes[lower] * 100}%` } as React.CSSProperties : undefined}>
+        {floating && prefs.pipSwap ? lowerPane : staffPane}
+        {lower && !floating && <PaneDivider session={session} stage={stageRef} pane={lower} />}
+        {!floating && lowerPane}
+        {floating && (
+          <PipWindow session={session} stage={stageRef} title={prefs.pipSwap ? 'Staff' : PANE_NAMES[lower!]}>
+            {prefs.pipSwap ? staffPane : lowerPane}
+          </PipWindow>
+        )}
         <CountIn session={session} />
         {session.audioLoading && <span className="audio-prompt" role="status">Loading piano sound…</span>}
         {!session.audioLoading && !session.audioReady && engine && (
@@ -247,10 +288,10 @@ export default function Studio({ browse, mode, onHome }: { browse: boolean; mode
         {engine && !engine.running && !session.finishedStats && !session.loading && (
           <div className="banner hint">{MODE_HINT[prefs.mode]}</div>
         )}
-        {session.summary?.loop && session.lastPass && engine?.running && (
+        {session.loopOn && session.lastPass && engine?.running && (session.tracking || session.coachNote) && (
           <div className={`banner done toast ${session.coachNote?.startsWith('Clean') ? 'clean' : ''}`} key={session.passes.length}>
-            <b>Pass {session.passes.length}: {session.passes[session.passes.length - 1] ?? '–'}%</b>
-            {session.passes.length > 1 && <span className="trail">{session.passes.slice(-4).join(' → ')}</span>}
+            {session.tracking && <b>Pass {session.passes.length}: {session.passes[session.passes.length - 1] ?? '–'}%</b>}
+            {session.tracking && session.passes.length > 1 && <span className="trail">{session.passes.slice(-4).join(' → ')}</span>}
             {session.coachNote && <span className="coach">{session.coachNote}</span>}
           </div>
         )}
@@ -259,7 +300,8 @@ export default function Studio({ browse, mode, onHome }: { browse: boolean; mode
       <footer className="statusbar">
         <span className="bar">Bar {label(measure)} <small>/ {score?.measures.length ?? 0}</small></span>
         {engine?.waiting && <span className="waiting">Waiting for you</span>}
-        {stats && prefs.mode !== 'listen' && (
+        {session.tracking && <span className="tracking" title={session.lesson ? 'This lesson records your practice' : 'Recording runs and practice time (Settings → Practice)'}>● Tracking</span>}
+        {stats && session.tracking && prefs.mode !== 'listen' && (
           <span className="stats">
             <b className="good" title="On time">✓ {stats.good}</b>
             <b className="close" title="Early, late, second try or after a hint">~ {stats.early + stats.late + stats.retry + stats.hinted}</b>
@@ -268,31 +310,41 @@ export default function Studio({ browse, mode, onHome }: { browse: boolean; mode
             {accuracy !== null && <b>{accuracy}%</b>}
           </span>
         )}
-        {session.passes.length > 0 && <span className="passes">Passes {session.passes.slice(-6).join(' · ')}%</span>}
+        {session.tracking && session.passes.length > 0 && <span className="passes">Passes {session.passes.slice(-6).join(' · ')}%</span>}
         <span className="spacer" />
         <span className={`midi ${midi.status}`} title="MIDI keyboard. Without one, computer keys A–; play C to E and Z/X change octave.">
           <i /> {midiText}
         </span>
         {piece?.composerUrl && <a className="credit" href={piece.composerUrl}>{piece.composer}</a>}
-        {piece && (
-          <a className="credit" href={piece.sourceUrl} target="_blank" rel="noreferrer" title={piece.credit ?? ''}>
-            {piece.source} · {piece.licence}
-          </a>
-        )}
+        {piece && <details className="score-credit">
+          <summary>Score credits</summary>
+          <div>
+            <strong>{piece.title}</strong>
+            <span>{piece.composer || 'Composer unknown'}</span>
+            {piece.credit && <span>{[...new Set(piece.credit.split('; '))].join('; ')}</span>}
+            <a className="credit" href={piece.sourceUrl} target="_blank" rel="noreferrer">{piece.source} · {piece.licence}</a>
+          </div>
+        </details>}
       </footer>
 
       {calibrating && <Calibration session={session} onClose={() => setCalibrating(false)} />}
-      {shownSummary && <SummaryPanel session={session} data={shownSummary} onClose={() => setShownSummary(null)} />}
+      {shownSummary && <SummaryPanel session={session} data={shownSummary} onClose={() => setShownSummary(null)}
+        onPath={learningPaths.find((path) => path.id === pathId)?.steps.some((step) => step.id === shownSummary.pieceId)
+          ? () => { setShownSummary(null); setLibraryOpen(true) }
+          : undefined} />}
       {libraryOpen && (
         <Library
           session={session}
           pieces={pieces}
           currentId={piece?.id}
+          pathId={pathId}
+          onPath={setPathId}
+          loading={!pieces.length && !indexError}
           onClose={() => setLibraryOpen(false)}
           onPick={(p, options) => {
             setLibraryOpen(false)
-            if (options?.mode) session.setPrefs({ mode: options.mode })
-            void session.load(p)
+            setPathId(options?.pathId ?? null)
+            void session.load(p, options)
           }}
         />
       )}

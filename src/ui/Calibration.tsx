@@ -96,7 +96,7 @@ export function Calibration({ session, onClose }: { session: Session; onClose: (
               You'll hear two lead-in clicks, then eight more. Play any key on your keyboard exactly with each of the eight. This measures how late
               presses arrive compared with the sound, which depends on your speakers or headphones and on the keyboard connection.
             </p>
-            <p className="muted small">Current correction: {saved} ms. Use the sound setup you practise with.</p>
+            <p className="muted small">Current correction: {saved} ms. Use the same audio setup you use for practice.</p>
           </>
         )}
         {phase !== 'intro' && (

@@ -15,6 +15,7 @@ const types: Record<string, string> = {
   '.mid': 'audio/midi',
   '.mp3': 'audio/mpeg',
   '.sf3': 'application/octet-stream',
+  '.js': 'text/javascript',
 }
 
 // Fixtures are available only in the Vite dev server. Wrangler dev exercises the
@@ -29,7 +30,9 @@ function localMedia(): Plugin {
       })
       server.middlewares.use('/media', (req, res) => {
         const path = (req.url ?? '/').split('?')[0]
-        if (!/^\/(library|soundfonts|recordings)\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:json|musicxml|mxl|sf3|mp3)$/.test(path)) {
+        const media = /^\/(library|soundfonts|recordings)\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:json|musicxml|mxl|sf3|mp3)$/
+        const cmajorRuntime = /^\/soundfonts\/cmajor-piano\/(?:cmaj_api\/)?[A-Za-z0-9_-]+\.js$/
+        if (!media.test(path) && !cmajorRuntime.test(path)) {
           res.writeHead(404).end()
           return
         }

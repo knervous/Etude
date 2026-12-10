@@ -102,6 +102,8 @@ export function buildScore(tk: ToolkitLike): Score {
         measure: current,
         grace: info.grace,
         tied: [],
+        ...(mei.fingerings.has(glyph) ? { finger: mei.fingerings.get(glyph) } : {}),
+        ...(info.pname ? { pname: info.pname } : {}),
       }
       byId.set(id, note)
       notes.push(note)

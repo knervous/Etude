@@ -2,6 +2,10 @@ import { useEffect, useRef } from 'react'
 import { barShort } from '../score/types'
 import type { Prefs, Session } from '../session'
 import { CloseIcon, LoopIcon, MetronomeIcon } from './icons'
+import { BackupSection } from './Backup'
+import { StaffThemePicker, ViewPicker, ZoomControl } from './Layout'
+import { lowerPaneOf, PANE_NAMES } from './layoutPrefs'
+import { SKIN_TONES } from './skin'
 import { Popover } from './Popover'
 
 export function Segmented<T extends string>(props: {
@@ -149,6 +153,9 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
   const soundFont = useRef<HTMLInputElement>(null)
   const { prefs, input } = session
   const set = (patch: Partial<Prefs>) => session.setPrefs(patch)
+  const rollView = prefs.view === 'both' || prefs.view === 'roll'
+  const roll3d = rollView && prefs.rollStyle === '3d'
+  const hands3d = prefs.view === 'hands' || (roll3d && prefs.rollHands)
   const midiText = {
     unsupported: 'This browser has no Web MIDI. Use Chrome or Edge.',
     asking: 'Asking for MIDI access…',
@@ -160,18 +167,68 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
     <div className="settings">
       <section>
         <h4>Display</h4>
-        <Segmented<Prefs['view']>
-          label="View"
-          className="wide"
-          value={prefs.view}
-          onChange={(view) => set({ view })}
-          options={[
-            ['staff', 'Staff', 'Notation only'],
-            ['keys', 'Staff + keys', 'Notation over a keyboard that shows what you play'],
-            ['both', 'Staff + roll', 'Notation over falling notes'],
-            ['roll', 'Roll', 'Falling notes only'],
-          ]}
-        />
+        <ViewPicker session={session} />
+        {lowerPaneOf(prefs.view) && (
+          <div className="row">
+            <span className="label" title="Float the lower pane over the staff in its own small window">{PANE_NAMES[lowerPaneOf(prefs.view)!]}</span>
+            <Segmented<'docked' | 'floating'>
+              label="Lower pane"
+              value={prefs.pip ? 'floating' : 'docked'}
+              onChange={(v) => set({ pip: v === 'floating' })}
+              options={[['docked', 'Docked', 'Under the staff; drag the bar between them to resize'], ['floating', 'Floating', 'Picture in picture: a small window you can move and resize']]}
+            />
+          </div>
+        )}
+        {rollView && (
+          <div className="row">
+            <span className="label">Roll</span>
+            <Segmented<'3d' | '2d'>
+              label="Roll"
+              value={prefs.rollStyle}
+              onChange={(rollStyle) => set({ rollStyle })}
+              options={[['3d', '3D', 'Notes slide down onto a 3D keyboard; the hands can play them'], ['2d', '2D', 'Flat falling notes: lighter on slower computers']]}
+            />
+          </div>
+        )}
+        {roll3d && (
+          <Switch checked={prefs.rollHands} onChange={(rollHands) => set({ rollHands })} hint="The 3D hands play the falling notes with the suggested fingering.">
+            Show hands
+          </Switch>
+        )}
+        {rollView && (
+          <Switch checked={prefs.noteNames} onChange={(noteNames) => set({ noteNames })} hint="Each falling note shows its name as written, such as F♯ or B♭.">
+            Note names
+          </Switch>
+        )}
+        {hands3d && (
+          <div className="row">
+            <span className="label">Skin tone</span>
+            <div className="theme-picker" role="radiogroup" aria-label="Skin tone">
+              {SKIN_TONES.map(([tone, label, color]) => (
+                <button key={tone} type="button" role="radio" aria-checked={prefs.skinTone === tone} aria-label={label} title={label}
+                  className={prefs.skinTone === tone ? 'on' : ''} onClick={() => set({ skinTone: tone })}>
+                  <span className="theme-swatch skin" style={{ background: color }} aria-hidden />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {hands3d && (
+          <Switch checked={prefs.seeThrough} onChange={(seeThrough) => set({ seeThrough })} hint="Hands at half opacity, so the keys under them show.">
+            See-through hands
+          </Switch>
+        )}
+        {hands3d && (
+          <div className="row">
+            <span className="label" title="The drawn hands and how far the suggested fingering stretches them">Hand size</span>
+            <Segmented<Prefs['handSize']>
+              label="Hand size"
+              value={prefs.handSize}
+              onChange={(handSize) => set({ handSize })}
+              options={[['small', 'Small', 'About 17 cm from wrist to fingertip'], ['medium', 'Medium', 'About 18.5 cm'], ['large', 'Large', 'About 20 cm']]}
+            />
+          </div>
+        )}
         {prefs.view !== 'roll' && (
           <div className="row">
             <span className="label">Layout</span>
@@ -179,17 +236,23 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
               label="Layout"
               value={prefs.layout}
               onChange={(layout) => set({ layout })}
-              options={[['sheet', 'Page', 'Systems wrap like printed music'], ['strip', 'Strip', 'One long line that scrolls past']]}
+              options={[['sheet', 'Page', 'Systems wrap like printed music'], ['book', 'Book', 'Two pages side by side that turn as you play'], ['strip', 'Strip', 'One long line that scrolls past']]}
             />
           </div>
         )}
         {prefs.view !== 'roll' && (
           <div className="row">
-            <span className="label">Notation size</span>
-            <input type="range" min={25} max={90} step={5} value={prefs.zoom} aria-label="Notation size" onChange={(e) => set({ zoom: Number(e.target.value) })} />
+            <span className="label" title="Also − and = on the keyboard, or Ctrl + scroll over the staff">Notation size</span>
+            <ZoomControl session={session} />
           </div>
         )}
-        {prefs.view !== 'staff' && (
+        {prefs.view !== 'roll' && (
+          <div className="row">
+            <span className="label">Notation colours</span>
+            <StaffThemePicker session={session} />
+          </div>
+        )}
+        {prefs.view === 'keys' && (
           <Switch checked={prefs.targets} onChange={(targets) => set({ targets })} hint="Off trains reading: the keys only show what you press.">
             Light up the next keys
           </Switch>
@@ -206,6 +269,9 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
             options={[['off', 'Off'], ['1', '1 beat'], ['2', '2 beats'], ['bar', 'Bar']]}
           />
         </div>
+        <Switch checked={prefs.track} onChange={(track) => set({ track })} hint="Records runs, best scores and practice time, and shows the running score. Finish shows how a run went. Learning-path lessons always track.">
+          Track my practice
+        </Switch>
         <Switch checked={prefs.hints} onChange={(hints) => set({ hints })} hint="Wait mode: after 3 s or a wrong note, name the note and light its key. Hinted notes count half.">
           Help when I'm stuck
         </Switch>
@@ -239,6 +305,12 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
             <button type="button" className="chip" disabled={session.instrumentLoading} onClick={() => soundFont.current?.click()}>
               {session.instrumentLoading ? 'Loading instrument…' : 'Import SoundFont'}
             </button>
+            {import.meta.env.DEV && (
+              <button type="button" className="chip" disabled={session.instrumentLoading || session.instrument?.kind === 'cmajor'}
+                aria-pressed={session.instrument?.kind === 'cmajor'} onClick={() => void session.useLocalInstrument('cmajor')}>
+                Cmajor Piano (Wasm)
+              </button>
+            )}
             {session.instrument && (
               <button type="button" className="chip" disabled={session.instrumentLoading} onClick={() => void session.useLocalInstrument()}>
                 Use built-in piano
@@ -264,6 +336,7 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
           No keyboard? Computer keys A–; play C to E (W E T Y U O P are the black keys); Z and X shift the octave (now {input.octave}).
         </p>
       </section>
+      <BackupSection session={session} />
     </div>
   )
 }

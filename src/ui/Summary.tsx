@@ -33,11 +33,11 @@ function TimingChart({ offsets, median }: { offsets: number[]; median: number | 
   )
 }
 
-export function SummaryPanel({ session, data, onClose }: { session: Session; data: SummaryData; onClose: () => void }) {
+export function SummaryPanel({ session, data, onClose, onPath }: { session: Session; data: SummaryData; onClose: () => void; onPath?: () => void }) {
   const score = session.score
   const { stats, accuracy, previousBest } = data
   const close = stats.early + stats.late + stats.retry + stats.hinted
-  const isBest = !data.loop && accuracy !== null && (previousBest === null || accuracy > previousBest)
+  const isBest = !data.loop && !data.partial && accuracy !== null && (previousBest === null || accuracy > previousBest)
   const bars = [...data.bars.entries()].filter(([, b]) => b.total > 0).sort((a, b) => a[0] - b[0])
   const scored = bars.map(([m, b]) => [m, accuracyOf(b) ?? 100] as const)
   const worst = [...scored].sort((a, b) => a[1] - b[1])[0]
@@ -68,7 +68,7 @@ export function SummaryPanel({ session, data, onClose }: { session: Session; dat
             <b>{accuracy ?? '–'}<small>%</small></b>
           </div>
           <div className="headline">
-            <h2>{isBest ? 'New personal best' : data.loop ? `Bars ${label(data.loop.from)}–${label(data.loop.to)}` : 'Run-through complete'}</h2>
+            <h2>{isBest ? 'New personal best' : data.loop ? `Bars ${label(data.loop.from)}–${label(data.loop.to)}` : data.partial ? 'Your run so far' : 'Run-through complete'}</h2>
             <p>
               {data.part} · {data.mode === 'wait' ? 'Wait' : data.mode === 'play' ? 'Play along' : 'Listen'} · {tempo}% tempo
               {previousBest !== null && !data.loop && <> · best before {previousBest}%</>}
@@ -107,7 +107,8 @@ export function SummaryPanel({ session, data, onClose }: { session: Session; dat
         )}
 
         <footer>
-          <button className="primary" onClick={again} autoFocus>Play again</button>
+          {onPath && <button className="primary" onClick={onPath} autoFocus>View learning path</button>}
+          <button className={onPath ? undefined : 'primary'} onClick={again} autoFocus={!onPath}>Play again</button>
           {worst && worst[1] < 90 && <button onClick={loopWorst}>Loop bars {label(Math.max(0, worst[0] - 1))}–{label(Math.min((score?.measures.length ?? 1) - 1, worst[0] + 1))} (weakest)</button>}
           {accuracy !== null && accuracy >= 90 && tempo < 150 && <button onClick={() => changeTempo(0.05)}>Faster: {tempo + 5}%</button>}
           {accuracy !== null && accuracy < 70 && tempo > 20 && <button onClick={() => changeTempo(-0.1)}>Slower: {tempo - 10}%</button>}

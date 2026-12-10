@@ -15,6 +15,10 @@ export interface ScoreNote {
   grace: boolean
   /** Ids of the notes tied onto this one; they are drawn but never played separately. */
   tied: string[]
+  /** Finger printed in the score (1 = thumb … 5 = little finger), if any. */
+  finger?: number
+  /** Written letter (c–b), so the note can be named as it is spelled (F♯ rather than G♭). */
+  pname?: string
 }
 
 export interface Part {

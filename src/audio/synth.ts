@@ -2,6 +2,7 @@ import { WorkletSynthesizer } from 'spessasynth_lib'
 import processorUrl from 'spessasynth_lib/dist/spessasynth_processor.min.js?url'
 import { fetchMedia } from '../media'
 import { studioAudioContext, unlockStudioAudio } from './context'
+import type { CmajorPiano } from './cmajorPiano'
 
 /** Channel for the player's own notes when they are echoed through the app. */
 export const ECHO_CHANNEL = 15
@@ -10,7 +11,8 @@ export const ECHO_CHANNEL = 15
 export class Synth {
   readonly ctx = studioAudioContext()
   private synth: WorkletSynthesizer | null = null
-  private localSynth: WorkletSynthesizer | null = null
+  private localSynth: WorkletSynthesizer | CmajorPiano | null = null
+  private cmajorPiano: CmajorPiano | null = null
   private loading: Promise<void> | null = null
   private programs = new Map<number, number>()
 
@@ -77,8 +79,20 @@ export class Synth {
 
   useBuiltInSound(): void {
     this.silence()
-    this.localSynth?.destroy()
+    if (this.localSynth instanceof WorkletSynthesizer) this.localSynth.destroy()
+    else this.localSynth?.disconnect()
     this.localSynth = null
+  }
+
+  async useCmajorPiano(): Promise<void> {
+    if (!import.meta.env.DEV) throw new Error('The Cmajor piano is only available in local development.')
+    if (!this.cmajorPiano) {
+      const { CmajorPiano } = await import('./cmajorPiano')
+      this.cmajorPiano = await CmajorPiano.create(this.ctx)
+    }
+    this.useBuiltInSound()
+    this.cmajorPiano.connect()
+    this.localSynth = this.cmajorPiano
   }
 
   program(channel: number, program: number): void {

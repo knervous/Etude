@@ -43,6 +43,20 @@ export function nameOf(s: Spelled): string {
   return `${LETTERS[s.letter]}${SIGN[s.accidental] ?? ''}${s.octave}`
 }
 
+/**
+ * A note's letter name with its accidental and no octave (C, F♯, B♭), as written when the written letter is
+ * known. Octave-transposing clefs do not matter: the accidental is taken within the octave.
+ */
+export function pitchClassName(pitch: number, pname?: string, prefer: KeyPreference = 'neutral'): string {
+  const letter = pname ? LETTERS.indexOf(pname.toUpperCase()) : -1
+  if (letter >= 0) {
+    const accidental = ((((pitch % 12) - NATURAL[letter]) % 12) + 18) % 12 - 6
+    if (Math.abs(accidental) <= 2) return `${LETTERS[letter]}${SIGN[accidental] ?? ''}`
+  }
+  const s = spell(pitch, prefer)
+  return `${LETTERS[s.letter]}${SIGN[s.accidental] ?? ''}`
+}
+
 export function noteName(pitch: number, prefer: KeyPreference = 'neutral'): string {
   return nameOf(spell(pitch, prefer))
 }

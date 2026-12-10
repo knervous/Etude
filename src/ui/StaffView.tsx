@@ -12,6 +12,8 @@ interface Stop {
   top: number
   height: number
   system: number
+  /** Page it is engraved on (book layout; 0 otherwise). */
+  page: number
 }
 
 interface SystemBox {
@@ -21,6 +23,7 @@ interface SystemBox {
   /** Left edge of the music (first note), after clef, key and time signature. */
   musicLeft: number
   right: number
+  page: number
 }
 
 const RESULT_CLASSES = ['res-good', 'res-early', 'res-late', 'res-retry', 'res-hinted', 'res-missed']
@@ -33,6 +36,7 @@ export function StaffView({ session }: { session: Session }) {
   const marksRef = useRef<HTMLDivElement>(null)
   const hintRef = useRef<HTMLDivElement>(null)
   const masksRef = useRef<HTMLDivElement>(null)
+  const navRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const scroll = scrollRef.current!
@@ -56,6 +60,14 @@ export function StaffView({ session }: { session: Session }) {
     let lastPosition = -1
     let lastBar = -1
     let renderedWidth = 0
+    let renderedHeight = 0
+    // Book layout: pages lie in two slots, odd pages left and even pages right. The page being played never
+    // moves; when the cursor reaches the right-hand page, the left one turns over to the page after it, so
+    // the music ahead is always in view and the eyes never have to jump back.
+    let bookPages: HTMLDivElement[] = []
+    let shownFirst = -1
+    let followPage = -1
+    let browsing = false
 
     const setResult = (note: ScoreNote, result: Result | null) => {
       for (const id of [note.id, ...note.tied]) {
@@ -98,7 +110,33 @@ export function StaffView({ session }: { session: Session }) {
         return
       }
       renderedWidth = scroll.clientWidth
-      content.innerHTML = session.renderSvg(renderedWidth - 16)
+      renderedHeight = scroll.clientHeight
+      const book = session.prefs.layout === 'book'
+      scroll.classList.toggle('book', book)
+      cursor.style.visibility = ''
+      bookPages = []
+      shownFirst = -1
+      followPage = -1
+      browsing = false
+      if (book) {
+        const gap = 28
+        const w = Math.max(240, Math.floor((renderedWidth - 16 - gap) / 2))
+        const h = Math.max(240, renderedHeight - 16)
+        const pages = session.renderPages(w, h - 22)
+        content.replaceChildren(...pages.map((svg, i) => {
+          const page = document.createElement('div')
+          page.className = `book-page ${i % 2 ? 'right' : 'left'} away`
+          page.dataset.page = String(i)
+          Object.assign(page.style, { left: `${8 + (i % 2 ? w + gap : 0)}px`, top: '8px', width: `${w}px`, height: `${h}px` })
+          page.innerHTML = `${svg}<div class="book-folio">${i + 1} / ${pages.length}</div>`
+          return page
+        }))
+        bookPages = [...content.children] as HTMLDivElement[]
+        // Measure with the turn animation's transforms off, so every page sits where it will be shown.
+        scroll.classList.add('measuring')
+      } else {
+        content.innerHTML = session.renderSvg(renderedWidth - 16)
+      }
       marks.replaceChildren()
       hintKey = '-'
       content.querySelectorAll('g.note').forEach((el) => els.set(el.id, el))
@@ -123,20 +161,26 @@ export function StaffView({ session }: { session: Session }) {
             if (s) {
               if (!systems.has(s)) {
                 const sr = s.getBoundingClientRect()
-                systems.set(s, { index: systems.size, top: sr.top - base.top, height: sr.height, musicLeft: Infinity, right: sr.right - base.left })
+                const page = Number((s.closest('.book-page') as HTMLElement | null)?.dataset.page ?? 0)
+                systems.set(s, { index: systems.size, top: sr.top - base.top, height: sr.height, musicLeft: Infinity, right: sr.right - base.left, page })
               }
               sys = systems.get(s)
             }
           }
         }
         if (x !== Infinity && sys) {
-          stops.push({ onMs: onset.onMs, x, head: headW, top: sys.top, height: sys.height, system: sys.index })
+          stops.push({ onMs: onset.onMs, x, head: headW, top: sys.top, height: sys.height, system: sys.index, page: sys.page })
           sys.musicLeft = Math.min(sys.musicLeft, x - 14)
         }
       }
       systemBoxes = [...systems.values()]
       barLeft.clear()
       content.querySelectorAll('g.measure').forEach((m) => barLeft.set(m.id, m.getBoundingClientRect().left - base.left))
+      if (book) {
+        // Force the measured layout to apply before the transitions come back on.
+        void content.offsetHeight
+        scroll.classList.remove('measuring')
+      }
       const engine = session.engine
       if (engine) {
         const byId = new Map(score.notes.map((n) => [n.id, n]))
@@ -221,6 +265,36 @@ export function StaffView({ session }: { session: Session }) {
       }
     }
 
+    /** Shows pages `first` and `first + 1`, each in its own slot; the page that changes turns over. */
+    const showPages = (first: number) => {
+      const n = bookPages.length
+      if (!n) return
+      first = Math.max(0, Math.min(first, n - 2))
+      if (first === shownFirst) return
+      shownFirst = first
+      const left = first % 2 ? first + 1 : first
+      const right = first % 2 ? first : first + 1
+      bookPages.forEach((page, i) => {
+        const on = i === left || i === right
+        page.classList.toggle('away', !on)
+        // A left page showing music after the right one: say so, so it is read second.
+        page.classList.toggle('ahead', on && i === left && left > right)
+      })
+      const nav = navRef.current
+      if (nav) {
+        ;(nav.children[0] as HTMLButtonElement).disabled = first <= 0
+        ;(nav.children[1] as HTMLButtonElement).disabled = first >= n - 2
+      }
+    }
+
+    const browse = (delta: number) => {
+      if (!bookPages.length) return
+      browsing = true
+      // Browsing shows pages in reading order: an odd page on the left.
+      const base = shownFirst % 2 ? shownFirst - 1 : shownFirst
+      showPages(base + delta)
+    }
+
     const frame = () => {
       const engine = session.engine
       if (!engine || !stops.length) {
@@ -244,7 +318,16 @@ export function StaffView({ session }: { session: Session }) {
         lastBar = bar
         repaintRepeats()
       }
-      if (session.prefs.layout === 'strip') {
+      if (bookPages.length) {
+        // Follow the cursor's page; a browse holds until the cursor moves to another page or playback starts.
+        if (a.page !== followPage || jumped || (browsing && engine.running)) {
+          followPage = a.page
+          browsing = false
+          showPages(a.page)
+        }
+        const visible = bookPages[a.page] && !bookPages[a.page].classList.contains('away')
+        cursor.style.visibility = visible ? 'visible' : 'hidden'
+      } else if (session.prefs.layout === 'strip') {
         if (engine.running || jumped) scroll.scrollLeft = x - scroll.clientWidth * 0.3
       } else if (a.system !== lastSystem || jumped) {
         lastSystem = a.system
@@ -326,9 +409,18 @@ export function StaffView({ session }: { session: Session }) {
     }
     content.addEventListener('click', onClick)
 
+    const [prevPages, nextPages] = [...navRef.current!.children] as HTMLButtonElement[]
+    const onPrev = () => browse(-2)
+    const onNext = () => browse(2)
+    prevPages.addEventListener('click', onPrev)
+    nextPages.addEventListener('click', onNext)
+
     let resizeTimer = 0
     const ro = new ResizeObserver(() => {
-      if (session.prefs.layout !== 'sheet' || Math.abs(scroll.clientWidth - renderedWidth) < 24) return
+      const { layout } = session.prefs
+      const wider = Math.abs(scroll.clientWidth - renderedWidth) >= 24
+      const taller = Math.abs(scroll.clientHeight - renderedHeight) >= 24
+      if (layout === 'strip' || !(wider || (layout === 'book' && taller))) return
       clearTimeout(resizeTimer)
       resizeTimer = window.setTimeout(render, 150)
     })
@@ -344,6 +436,8 @@ export function StaffView({ session }: { session: Session }) {
     ]
     render()
     return () => {
+      prevPages.removeEventListener('click', onPrev)
+      nextPages.removeEventListener('click', onNext)
       offs.forEach((off) => off())
       ro.disconnect()
       clearTimeout(resizeTimer)
@@ -362,6 +456,10 @@ export function StaffView({ session }: { session: Session }) {
       <div className="staff-cursor" ref={cursorRef} />
       <div className="staff-marks" ref={marksRef} aria-live="polite" />
       <div className="cursor-hint" ref={hintRef} role="status" />
+      <div className="book-nav" ref={navRef}>
+        <button type="button" aria-label="Previous pages" title="Previous pages">‹</button>
+        <button type="button" aria-label="Next pages" title="Next pages">›</button>
+      </div>
     </div>
   )
 }

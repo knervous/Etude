@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeMiss, diatonic, fromWritten, noteName, spell } from './pitch'
+import { describeMiss, diatonic, fromWritten, noteName, pitchClassName, spell } from './pitch'
 
 describe('pitch spelling', () => {
   it('names notes in the preferred spelling', () => {
@@ -22,4 +22,13 @@ describe('pitch spelling', () => {
     expect(describeMiss(64, 65)).toBe('One step too low: F4 is on a space')
     expect(describeMiss(67, 64)).toBe('You played G4; the note is E4')
   })
+})
+
+it('names pitch classes by their written letter', () => {
+  expect(pitchClassName(66, 'f')).toBe('F♯')
+  expect(pitchClassName(66, 'g')).toBe('G♭')
+  expect(pitchClassName(60, 'b')).toBe('B♯')
+  expect(pitchClassName(48, 'c')).toBe('C')
+  expect(pitchClassName(70)).toBe('B♭')
+  expect(pitchClassName(61, 'e')).toBe('C♯') // a written letter that cannot be right falls back to spelling
 })

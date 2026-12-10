@@ -1,4 +1,5 @@
 import { accuracyOf, type BarStats, type Mode, type Stats } from '../practice/engine'
+import { PRACTICE_TARGET } from '../learningPaths'
 
 /** One finished pass through a piece or a loop. */
 export interface PassRecord {
@@ -12,6 +13,9 @@ export interface PassRecord {
   loop: { from: number; to: number } | null
   /** Median timing offset in real ms (play mode), negative = early. */
   medianOffset: number | null
+  wholeScore?: boolean
+  /** Stopped before the end by the player: kept in the history, never counted towards a best. */
+  partial?: boolean
 }
 
 export interface BarMemory {
@@ -34,12 +38,13 @@ export interface PieceProgress {
   best: number | null
   /** Fastest tempo at which a full pass scored 90% or more. */
   bestTempo: number | null
+  wholeScoreBest?: Partial<Record<Exclude<Mode, 'listen'>, number>>
   bars: Record<number, BarMemory>
   settings: PieceSettings
 }
 
 /** Notes played per calendar day (local time), for the practice calendar and streak. */
-export type DayLog = Record<string, { notes: number; ms: number }>
+export type DayLog = Record<string, { notes: number; ms: number; fullPasses?: number; targetPasses?: number }>
 
 const KEY = 'etude.progress.v1'
 const DAYS = 'etude.days.v1'
@@ -84,6 +89,11 @@ export class ProgressStore {
     for (const fn of this.listeners) fn()
   }
 
+  /** Stops writing to storage (keeps working in memory), e.g. while saved data is being replaced. */
+  detach(): void {
+    this.storage = null
+  }
+
   onChange(fn: () => void): () => void {
     this.listeners.add(fn)
     return () => this.listeners.delete(fn)
@@ -105,10 +115,20 @@ export class ProgressStore {
     const p = this.ensure(id, now)
     p.lastPlayed = now
     p.passes = [...p.passes, { ...pass, at: now }].slice(-MAX_PASSES)
-    const fullPiece = !pass.loop && pass.mode !== 'listen'
+    const fullPiece = !pass.loop && pass.mode !== 'listen' && !pass.partial
     if (fullPiece && pass.accuracy !== null) {
       p.best = Math.max(p.best ?? 0, pass.accuracy)
       if (pass.accuracy >= 90) p.bestTempo = Math.max(p.bestTempo ?? 0, pass.tempo)
+    }
+    if (pass.wholeScore && !pass.partial && !pass.loop && pass.mode !== 'listen' && pass.accuracy !== null) {
+      const best = (p.wholeScoreBest ??= {})
+      best[pass.mode] = Math.max(best[pass.mode] ?? 0, pass.accuracy)
+      const { good, early, late, retry, hinted } = pass.stats
+      if (good + early + late + retry + hinted > 0) {
+        const day = (this.days[dayKey(now)] ??= { notes: 0, ms: 0 })
+        day.fullPasses = (day.fullPasses ?? 0) + 1
+        if (pass.accuracy >= PRACTICE_TARGET) day.targetPasses = (day.targetPasses ?? 0) + 1
+      }
     }
     if (pass.mode !== 'listen') {
       for (const [m, b] of bars) {

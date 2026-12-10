@@ -12,7 +12,8 @@ const colorFor = (acc: number | null): string | undefined => {
 
 /**
  * One cell per bar, as wide as the bar is long. Shows this pass's result per bar, the bars that were
- * weak before (a tint along the bottom), the loop, and where the cursor is. Click to jump; drag to loop.
+ * weak before (a tint along the bottom), the loop, and where the cursor is. Click to jump; drag to loop;
+ * click inside the loop to clear it.
  */
 export function BarStrip({ session }: { session: Session }) {
   const { score, engine, piece } = session
@@ -60,7 +61,7 @@ export function BarStrip({ session }: { session: Session }) {
     <div
       className="barstrip"
       role="slider"
-      aria-label="Bars: click to jump, drag to loop"
+      aria-label="Bars: click to jump, drag to loop, click the loop to clear it"
       aria-valuemin={1}
       aria-valuemax={score.measures.length}
       aria-valuenow={current + 1}
@@ -81,7 +82,10 @@ export function BarStrip({ session }: { session: Session }) {
       }}
       onPointerUp={() => {
         if (!drag) return
+        const active = session.loopOn ? session.loop : null
         if (drag.moved) session.setLoop(drag.from, drag.to)
+        // A single click on the active loop clears it; anywhere else it jumps to the bar.
+        else if (active && drag.from >= active.from && drag.from <= active.to) session.clearLoop()
         else session.seek(score.measures[drag.from].startMs)
         setDrag(null)
       }}
@@ -99,7 +103,7 @@ export function BarStrip({ session }: { session: Session }) {
             key={m.id}
             className={`bar${inLoop ? ' in-loop' : ''}${i === current ? ' current' : ''}`}
             style={{ flexGrow: Math.max(next - m.startMs, 1) }}
-            title={`Bar ${barName(m)}${acc !== null ? ` · ${acc}% this pass` : ''}${past ? ` · ${past.score}% remembered (${past.attempts}×)` : ''}`}
+            title={`Bar ${barName(m)}${acc !== null ? ` · ${acc}% this pass` : ''}${past ? ` · ${past.score}% remembered (${past.attempts}×)` : ''}${inLoop && !drag ? ' · click to clear the loop' : ''}`}
           >
             <span className="fill" style={{ background: colorFor(acc), height: live?.total ? `${(100 * done) / live.total}%` : 0 }} />
             {past && past.score < 90 && <span className="weak" style={{ background: colorFor(past.score) }} />}

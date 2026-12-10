@@ -36,7 +36,7 @@ describe('readMei', () => {
       { name: 'Voice', staves: [1], program: 52 },
       { name: 'Piano', staves: [2, 3], program: 0 },
     ])
-    expect(info.notes.get('x')).toEqual({ staff: 2, layer: 1, grace: false })
+    expect(info.notes.get('x')).toEqual({ staff: 2, layer: 1, grace: false, pname: 'c' })
     expect(info.ties).toEqual([['x', 'y']])
     expect(info.measures).toEqual([{ id: 'm1', label: '1', meter: { count: 4, unit: 4 } }])
   })

@@ -24,6 +24,11 @@ export interface PieceEntry {
 }
 
 export type Hands = 'both' | 'right' | 'left'
+export interface PracticeSetup {
+  mode?: Mode
+  tempo?: number
+  wholePiece?: boolean
+}
 
 export interface Summary {
   pieceId: string
@@ -38,15 +43,39 @@ export interface Summary {
   part: string
   /** Best full-piece accuracy before this pass. */
   previousBest: number | null
+  /** The player finished before the end: a partial run, which never counts towards a best. */
+  partial?: boolean
 }
 export interface Prefs {
   mode: Mode
   tempo: number
   hands: Hands
   accompany: boolean
-  layout: 'sheet' | 'strip'
-  /** staff: notation only; keys: notation over a keyboard; both: notation over falling notes; roll: falling notes only. */
-  view: 'staff' | 'keys' | 'both' | 'roll'
+  /** sheet: one long page; book: two pages side by side that turn as you play; strip: one line. */
+  layout: 'sheet' | 'book' | 'strip'
+  /** staff: notation only; keys: notation over a keyboard; both: notation over falling notes; roll: falling notes only;
+   *  hands: notation over a 3D keyboard with both hands playing the part. */
+  view: 'staff' | 'keys' | 'both' | 'roll' | 'hands'
+  /** Height of the lower pane (keyboard, roll or hands) as a share of the stage, per view. */
+  panes: { keys: number; both: number; hands: number }
+  /** The lower pane floats over the staff in a picture-in-picture window; with `pipSwap` the staff floats instead. */
+  pip: boolean
+  pipSwap: boolean
+  /** The floating window's left, top, width and height as shares of the stage. */
+  pipRect: { x: number; y: number; w: number; h: number }
+  /** Record runs, best scores and practice time. Off by default: nothing is tracked unless asked for. */
+  track: boolean
+  /** Colours of the notation: printed paper, warm sepia, dark, or black for low light. */
+  staffTheme: 'paper' | 'sepia' | 'dark' | 'night'
+  /** The falling notes in 3D on the hands' keyboard, or flat in 2D. */
+  rollStyle: '3d' | '2d'
+  /** 3D views: hands over the falling notes, the notes' names, hands drawn half transparent, and skin tone. */
+  rollHands: boolean
+  noteNames: boolean
+  seeThrough: boolean
+  skinTone: 'neutral' | 'light' | 'medium-light' | 'medium' | 'medium-dark' | 'dark'
+  /** Hand size for the hands view: sets the drawn hands and how far the fingering lets them stretch. */
+  handSize: 'small' | 'medium' | 'large'
   /** Light the keys of the next notes on the keyboard (off by default: read the staff). */
   targets: boolean
   echo: boolean
@@ -71,6 +100,18 @@ const defaultPrefs: Prefs = {
   accompany: true,
   layout: 'sheet',
   view: 'keys',
+  panes: { keys: 0.15, both: 0.38, hands: 0.42 },
+  pip: false,
+  pipSwap: false,
+  pipRect: { x: 0.6, y: 0.52, w: 0.38, h: 0.44 },
+  handSize: 'medium',
+  rollStyle: '3d',
+  rollHands: false,
+  noteNames: true,
+  seeThrough: false,
+  skinTone: 'neutral',
+  staffTheme: 'sepia',
+  track: false,
   targets: false,
   echo: true,
   zoom: 50,
@@ -120,7 +161,7 @@ export class Session extends Emitter<Events> {
   loading = false
   error: string | null = null
   audioError: string | null = null
-  instrument: { file: string; preset: string } | null = null
+  instrument: { file: string; preset: string; kind: 'soundfont' | 'cmajor' } | null = null
   instrumentLoading = false
   instrumentError: string | null = null
   /** Keys the player is holding, with how each press was judged. */
@@ -159,7 +200,8 @@ export class Session extends Emitter<Events> {
     this.input.onChange(() => this.emit('change', undefined))
     void this.input.enableMidi()
     const tick = (now: number) => {
-      if (this.engine?.running && this.lastTick) this.pendingMs += Math.min(now - this.lastTick, 250)
+      // Practice time counts only while tracking, and never while just listening.
+      if (this.engine?.running && this.lastTick && this.tracking && this.engine.settings.mode !== 'listen') this.pendingMs += Math.min(now - this.lastTick, 250)
       this.lastTick = now
       if (this.countIn && now >= this.countIn.start + this.countIn.beats * this.countIn.beatMs) {
         const startAt = this.countIn.start + this.countIn.beats * this.countIn.beatMs
@@ -188,6 +230,46 @@ export class Session extends Emitter<Events> {
   dispose(): void {
     cancelAnimationFrame(this.raf)
     this.flushPractice()
+  }
+
+  private storageFrozen = false
+  /** A learning-path lesson is open: practice is tracked while it is, whatever the setting. */
+  lesson = false
+  /** Notes have been judged since the last run was recorded. */
+  private runDirty = false
+
+  /** Whether practice is being recorded: only when the player asked for it or is in a lesson. */
+  get tracking(): boolean {
+    return this.prefs.track || this.lesson
+  }
+
+  setLesson(on: boolean): void {
+    if (this.lesson === on) return
+    this.lesson = on
+    this.emit('change', undefined)
+  }
+
+  /**
+   * The player is done with the piece for now: records what was played since the last recorded run (as a
+   * partial run if it did not reach the end) and returns the results to show. Nothing when not tracking.
+   */
+  finishRun(): Summary | null {
+    if (!this.tracking) return null
+    this.pause()
+    const engine = this.engine
+    if (engine && this.runDirty && engine.settings.mode !== 'listen') this.recordPass({ ...engine.stats }, true)
+    return this.summary
+  }
+
+  /**
+   * Stops all writes to storage until the page reloads, after saving what is pending, so data being imported
+   * is not overwritten by this session on the way out.
+   */
+  freezeStorage(): void {
+    this.pause()
+    this.flushPractice()
+    this.storageFrozen = true
+    this.progress.detach()
   }
 
   /** Adds practice time and notes played to today's log. */
@@ -241,10 +323,12 @@ export class Session extends Emitter<Events> {
     return `${part.name} · ${this.prefs.hands} hand`
   }
 
-  private recordPass(stats: Stats): void {
+  private recordPass(stats: Stats, partial = false): void {
     const engine = this.engine
     const piece = this.piece
-    if (!engine || !piece) return
+    // Nothing is recorded or summed up unless the player is tracking practice, and a listen has nothing to record.
+    if (!engine || !piece || !this.tracking || engine.settings.mode === 'listen') return
+    this.runDirty = false
     const loop = engine.settings.loop
     const previousBest = this.progress.get(piece.id)?.best ?? null
     const accuracy = engine.accuracy()
@@ -261,11 +345,15 @@ export class Session extends Emitter<Events> {
       tempo: engine.settings.tempo,
       part: this.partLabel(),
       previousBest,
+      ...(partial ? { partial } : {}),
     }
     this.emit('summary', this.summary)
-    if (engine.settings.mode !== 'listen') {
-      this.progress.record(piece.id, { mode: engine.settings.mode, tempo: engine.settings.tempo, part: this.partLabel(), accuracy, stats, loop, medianOffset }, engine.bars)
-    }
+    const staves = this.score?.parts[this.partIndex]?.staves
+    this.progress.record(piece.id, {
+      mode: engine.settings.mode, tempo: engine.settings.tempo, part: this.partLabel(),
+      accuracy, stats, loop, medianOffset, wholeScore: !partial && engine.coversWholePiece() && engine.settings.practise.length === staves?.length,
+      ...(partial ? { partial } : {}),
+    }, engine.bars)
     this.flushPractice()
   }
 
@@ -321,16 +409,21 @@ export class Session extends Emitter<Events> {
     return this.playbackRequest !== null
   }
 
-  async useLocalInstrument(file?: File): Promise<void> {
+  async useLocalInstrument(choice?: File | 'cmajor'): Promise<void> {
     if (this.instrumentLoading) return
     this.instrumentError = null
     this.instrumentLoading = true
     this.emit('change', undefined)
     try {
-      if (file) {
-        if (!(await this.enableAudio()) || !this.synth) throw new Error('Enable the studio audio before importing a SoundFont.')
-        const preset = await this.synth.importSoundFont(file)
-        this.instrument = { file: file.name, preset }
+      if (choice) {
+        if (!(await this.enableAudio()) || !this.synth) throw new Error('Enable the studio audio before changing instruments.')
+        if (choice === 'cmajor') {
+          await this.synth.useCmajorPiano()
+          this.instrument = { file: 'Cmajor Piano example', preset: 'Cmajor Piano (Wasm)', kind: 'cmajor' }
+        } else {
+          const preset = await this.synth.importSoundFont(choice)
+          this.instrument = { file: choice.name, preset, kind: 'soundfont' }
+        }
       } else {
         this.synth?.useBuiltInSound()
         this.instrument = null
@@ -347,7 +440,7 @@ export class Session extends Emitter<Events> {
   setPrefs(patch: Partial<Prefs>): void {
     const before = this.prefs
     this.prefs = { ...before, ...patch }
-    localStorage.setItem('etude.prefs', JSON.stringify({ ...this.prefs, midiSoundVersion: 1 }))
+    if (!this.storageFrozen) localStorage.setItem('etude.prefs', JSON.stringify({ ...this.prefs, midiSoundVersion: 1 }))
     if (this.engine) {
       this.engine.configure({ ...this.engineTiming(), mode: this.prefs.mode, tempo: this.prefs.tempo, accompany: this.prefs.accompany, practise: this.practiseStaves() })
     }
@@ -384,7 +477,7 @@ export class Session extends Emitter<Events> {
 
   private loadRequest: AbortController | null = null
 
-  async load(piece: PieceEntry): Promise<void> {
+  async load(piece: PieceEntry, setup?: PracticeSetup): Promise<void> {
     this.loadRequest?.abort()
     const request = new AbortController()
     this.loadRequest = request
@@ -409,10 +502,13 @@ export class Session extends Emitter<Events> {
       const saved = this.progress.get(piece.id)?.settings ?? {}
       const keyboard = score.parts.findIndex((p) => p.staves.length === 2)
       this.partIndex = saved.partIndex !== undefined && saved.partIndex < score.parts.length ? saved.partIndex : keyboard >= 0 ? keyboard : 0
-      if (saved.tempo !== undefined || saved.hands !== undefined) {
-        this.prefs = { ...this.prefs, ...(saved.tempo !== undefined ? { tempo: saved.tempo } : {}), ...(saved.hands ? { hands: saved.hands as Hands } : {}) }
+      this.prefs = {
+        ...this.prefs,
+        mode: setup?.mode ?? this.prefs.mode,
+        tempo: setup?.tempo ?? saved.tempo ?? this.prefs.tempo,
+        hands: setup?.wholePiece ? 'both' : (saved.hands as Hands | undefined) ?? this.prefs.hands,
       }
-      const savedLoop = saved.loop && saved.loop.to < score.measures.length ? saved.loop : null
+      const savedLoop = !setup?.wholePiece && saved.loop && saved.loop.to < score.measures.length ? saved.loop : null
       this.loop = savedLoop
       this.loopOn = !!savedLoop
       this.passes = []
@@ -425,7 +521,10 @@ export class Session extends Emitter<Events> {
         {
           wrong: (pitch, near) => this.emit('wrong', { pitch, near }),
           play: (n, dur) => this.synth?.noteOn(channelForPart(n.part), n.pitch, this.isPractised(n) ? 80 : 62, dur),
-          result: (note, result) => this.emit('result', { note, result }),
+          result: (note, result) => {
+            if (result) this.runDirty = true
+            this.emit('result', { note, result })
+          },
           step: (s) => this.emit('step', s),
           finished: (stats) => {
             this.finishedStats = stats
@@ -516,7 +615,7 @@ export class Session extends Emitter<Events> {
       }
       const wasRunning = this.engine?.running
       const judgement = this.engine?.noteOn(e.pitch, e.time) ?? 'ignored'
-      if (judgement !== 'ignored') this.pendingNotes++
+      if (judgement !== 'ignored' && this.tracking) this.pendingNotes++
       if (!wasRunning && this.engine?.running) this.finishedStats = null
       this.held.set(e.pitch, judgement)
     } else {
@@ -575,6 +674,7 @@ export class Session extends Emitter<Events> {
     this.countIn = null
     this.engine?.pause()
     this.synth?.silence()
+    this.flushPractice()
     this.emit('change', undefined)
   }
 
@@ -643,8 +743,28 @@ export class Session extends Emitter<Events> {
       breaks: layout === 'strip' ? 'none' : 'auto',
       pageWidth: Math.max(600, Math.round((width * 100) / zoom)),
       adjustPageWidth: layout === 'strip',
+      pageHeight: 60000,
+      adjustPageHeight: true,
     })
     this.tk.redoLayout()
     return this.tk.renderToSVG(1)
+  }
+
+  /** Verovio pages of a given size in CSS pixels, for the two-page book layout. */
+  renderPages(width: number, height: number): string[] {
+    if (!this.tk) return []
+    const { zoom } = this.prefs
+    this.tk.setOptions({
+      scale: zoom,
+      breaks: 'auto',
+      pageWidth: Math.max(300, Math.round((width * 100) / zoom)),
+      pageHeight: Math.max(300, Math.round((height * 100) / zoom)),
+      adjustPageWidth: false,
+      adjustPageHeight: false,
+    })
+    this.tk.redoLayout()
+    const pages: string[] = []
+    for (let i = 1; i <= this.tk.getPageCount(); i++) pages.push(this.tk.renderToSVG(i))
+    return pages
   }
 }

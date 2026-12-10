@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react'
 import { dayKey, median, type PieceProgress } from '../progress/store'
-import type { PieceEntry, Session } from '../session'
+import { learningPaths } from '../learningPaths'
+import type { PieceEntry, PracticeSetup, Session } from '../session'
 import { CloseIcon } from './icons'
+import { PathCards, PathDetail, PracticeRoutine } from './LearningPaths'
 
 type Sort = 'difficulty' | 'composer' | 'title' | 'recent'
-export interface PickOptions {
-  /** Start in this mode (the daily reading set starts in Play: one read, no stopping). */
-  mode?: 'play'
+export interface PickOptions extends PracticeSetup {
+  pathId?: string
 }
 
 const fold = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
@@ -53,7 +54,7 @@ function PracticeChart({ session, now }: { session: Session; now: number }) {
   const today = days[days.length - 1]
   return (
     <figure className="practice-chart">
-      <figcaption>Minutes practised, last 14 days</figcaption>
+      <figcaption>Practice minutes over the last 14 days</figcaption>
       <div className="cols" onPointerLeave={() => setHover(null)}>
         {days.map((d, i) => (
           <div key={d.t} className={`col ${i === days.length - 1 ? 'today' : ''}`} onPointerEnter={() => setHover(i)} tabIndex={0}
@@ -90,10 +91,13 @@ export function Library(props: {
   session: Session
   pieces: PieceEntry[]
   currentId?: string
+  pathId: string | null
+  onPath: (id: string | null) => void
+  loading: boolean
   onPick: (p: PieceEntry, options?: PickOptions) => void
   onClose: () => void
 }) {
-  const { session, pieces, currentId, onPick, onClose } = props
+  const { session, pieces, currentId, onPick, onClose, pathId, onPath, loading } = props
   const [query, setQuery] = useState('')
   const [source, setSource] = useState('all')
   const [sort, setSort] = useState<Sort>('difficulty')
@@ -134,13 +138,14 @@ export function Library(props: {
     Array.from({ length: 7 }, (_, i) => log[dayKey(now - i * 86_400_000)]?.ms ?? 0).reduce((a, b) => a + b, 0) / 60_000,
   )
   const home = !query
+  const activePath = learningPaths.find((path) => path.id === pathId)
 
   return (
     <div className="overlay" onMouseDown={onClose}>
       <div className="library" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="Library">
         <header>
           <input
-            autoFocus
+            autoFocus={!activePath}
             type="search"
             aria-label="Search pieces"
             placeholder="Search title, composer or collection"
@@ -166,8 +171,20 @@ export function Library(props: {
           <button className="icon-button" onClick={onClose} aria-label="Close"><CloseIcon /></button>
         </header>
         <div className="library-body">
+          {loading && <p className="count" role="status">Loading the score catalog…</p>}
           {home && (
             <section className="home">
+              {activePath ? (
+                <PathDetail path={activePath} catalogue={byId} progress={progress} onBack={() => onPath(null)}
+                  onPractice={(piece, step) => onPick(piece, { pathId: activePath.id, mode: step.mode, tempo: step.tempo, wholePiece: true })}
+                  onListen={(piece) => onPick(piece, { pathId: activePath.id, mode: 'listen', wholePiece: true })} />
+              ) : (
+                <section className="library-paths" aria-labelledby="library-paths-title">
+                  <h2 id="library-paths-title">Learning paths</h2>
+                  <PathCards progress={progress} onChoose={onPath} />
+                </section>
+              )}
+              <PracticeRoutine today={log[today]} />
               <div className="kpis">
                 <div className="kpi">
                   <b>{streak}</b>

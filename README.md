@@ -50,13 +50,14 @@ MIDI ─► input/input.ts ─► session.ts ─► practice/engine.ts
 
 ## Sources
 
-| Source | Format | Licence |
+| Source | Format | License |
 |---|---|---|
 | [OpenTiles catalogue](https://github.com/KunalGehlot/OpenTiles/tree/main/catalogue) | MusicXML | CC0 |
 | [OpenScore Lieder](https://github.com/OpenScore/Lieder) | MXL | CC0 |
 | [GeneralUser GS](https://github.com/spessasus/SpessaSynth/tree/master/soundfonts) | SF3 | GeneralUser GS |
+| ["Anatomically Accurate Rigged Hand Model for XR"](https://skfb.ly/pGyDE) by Do_Neuroscience | glTF | [CC BY-NC 4.0](http://creativecommons.org/licenses/by-nc/4.0/) |
 
-Verovio (LGPL-3.0), spessasynth_lib (Apache-2.0), React, Vite.
+Étude renders scores with Verovio (LGPL-3.0) and plays GeneralUser GS by S. Christian Collins through SpessaSynth (Apache-2.0). The hands view draws the hand model with three.js (MIT). See [third-party license notices](public/third-party-notices.txt) for the bundled notices.
 
 The Grunewald cover is a photograph by A Goddard, cropped for the landing page. [Original photograph](https://www.pexels.com/photo/high-angle-shot-of-a-piano-s-keys-7196914/) · [Pexels license](https://www.pexels.com/license/)
 
@@ -68,6 +69,8 @@ npm run build
 ```
 
 Grunewald is always featured on the landing page. **Play recording** plays Eltania’s published mix after a click. **Practice Grunewald** opens a 36-bar, two-staff transcription of the REAPER piano MIDI with simplified durations for reading. The studio’s Listen mode plays the score through the GeneralUser sound pack.
+
+Learning paths open an ordered playlist with a suggested mode and starting tempo for each piece. A full pass at 80% accuracy or higher completes the step. The daily routine and path progress are saved in the current browser.
 
 The studio plays connected MIDI keyboards through its piano by default. Toggle **MIDI sound** in the toolbar if your keyboard has built-in sound. In **Settings → Sound**, **Import SoundFont** selects a local `.sf2` or `.sf3` instrument for the current page. Étude chooses its standard piano preset when present or the first melodic preset. The file stays in your browser and is discarded on reload.
 

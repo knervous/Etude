@@ -3,8 +3,10 @@ import eltaniaIcon from '../../public/eltania-icon.svg'
 import cover from '../../public/grunewald.webp'
 import featured from '../featured.json'
 import { accessExpired, recordingUrl } from '../media'
-import type { Mode } from '../practice/engine'
+import { ProgressStore, dayKey } from '../progress/store'
 import { LibraryIcon, PauseIcon, PlayIcon } from './icons'
+import { PathCards, PracticeRoutine } from './LearningPaths'
+import { Credits } from './Credits'
 
 interface AccessState {
   authorized: boolean
@@ -17,6 +19,7 @@ interface Turnstile {
     action: string
     appearance: 'interaction-only'
     theme: 'dark'
+    size: 'normal' | 'compact'
     callback: (token: string) => void
     'error-callback': () => void
     'expired-callback': () => void
@@ -51,18 +54,16 @@ async function checkAccess(signal?: AbortSignal, token?: string): Promise<Access
   return data
 }
 
-const modes: { id: Mode; title: string; description: string; key: string }[] = [
-  { id: 'wait', title: 'Find each note', description: 'The score waits while you work out what to play next.', key: 'Wait' },
-  { id: 'play', title: 'Play in time', description: 'Play through the piece and see where your timing lands.', key: 'Play' },
-  { id: 'listen', title: 'Follow the score', description: 'Read along as the studio plays the practice arrangement.', key: 'Listen' },
-]
-
 function clock(seconds: number) {
   const whole = Math.floor(seconds)
   return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0')
 }
 
-export function Landing({ onPractice, onLibrary }: { onPractice: (mode?: Mode) => void; onLibrary: () => void }) {
+export function Landing({ onPractice, onLibrary, onPath }: {
+  onPractice: () => void
+  onLibrary: () => void
+  onPath: (pathId: string) => void
+}) {
   const challenge = useRef<HTMLDivElement>(null)
   const player = useRef<HTMLAudioElement>(null)
   const [authorized, setAuthorized] = useState(false)
@@ -72,6 +73,8 @@ export function Landing({ onPractice, onLibrary }: { onPractice: (mode?: Mode) =
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(0)
   const [duration, setDuration] = useState(0)
+  const [progress] = useState(() => new ProgressStore())
+  const [today] = useState(() => dayKey(Date.now()))
 
   useEffect(() => {
     const abort = new AbortController()
@@ -94,6 +97,7 @@ export function Landing({ onPractice, onLibrary }: { onPractice: (mode?: Mode) =
         action: 'etude_media',
         appearance: 'interaction-only',
         theme: 'dark',
+        size: challenge.current.clientWidth < 300 ? 'compact' : 'normal',
         callback: (token) => {
           void checkAccess(abort.signal, token).then((session) => {
             if (!abort.signal.aborted && session.authorized) {
@@ -115,9 +119,9 @@ export function Landing({ onPractice, onLibrary }: { onPractice: (mode?: Mode) =
     }
   }, [retry])
 
-  function openPractice(mode?: Mode) {
+  function openPractice() {
     player.current?.pause()
-    onPractice(mode)
+    onPractice()
   }
 
   function toggleRecording() {
@@ -145,13 +149,10 @@ export function Landing({ onPractice, onLibrary }: { onPractice: (mode?: Mode) =
     <div className="landing">
       <header className="landing-nav landing-width">
         <div className="landing-brand"><span className="brand-mark" aria-hidden="true">𝄞</span> Étude</div>
-        <nav className="landing-links" aria-label="Main">
+        <nav aria-label="Main">
           <button className="landing-library" disabled={!authorized} onClick={() => { player.current?.pause(); onLibrary() }}>
-            <LibraryIcon /> Library
+            <LibraryIcon /> Score library
           </button>
-          <a className="landing-game" href="https://eltania.com/" onClick={() => player.current?.pause()}>
-            <img src={eltaniaIcon} alt="" width="17" height="17" /> Play the Game
-          </a>
         </nav>
       </header>
       <main className="landing-width">
@@ -161,9 +162,9 @@ export function Landing({ onPractice, onLibrary }: { onPractice: (mode?: Mode) =
             <p className="feature-label">From the Eltania soundtrack</p>
             <h1 id="feature-title">Grunewald</h1>
             <p className="feature-composer">Composed by <a href={featured.composerUrl}>{featured.composer}</a></p>
-            <p className="feature-description">Listen to the original recording, then make the piece your own at the keys.</p>
+            <p className="feature-description">Hear the original recording or open the score and play it yourself.</p>
             <div className="feature-actions">
-              <button className="feature-primary" disabled={!authorized} onClick={() => openPractice()}>Practice Grunewald <span aria-hidden="true">→</span></button>
+              <button className="feature-primary" disabled={!authorized} onClick={openPractice}>Practice Grunewald <span aria-hidden="true">→</span></button>
               <button className="feature-secondary" disabled={!authorized} onClick={toggleRecording}>
                 {playing ? <PauseIcon /> : <PlayIcon />} {playing ? 'Pause recording' : 'Play recording'}
               </button>
@@ -187,24 +188,30 @@ export function Landing({ onPractice, onLibrary }: { onPractice: (mode?: Mode) =
               <div ref={challenge} />
               {error
                 ? <p className="feature-status" role="alert">{error} <button onClick={() => { setError(''); setRetry(retry + 1) }}>Retry</button></p>
-                : <p className="feature-status" role="status">Verifying access to the music vault…</p>}
+                : <p className="feature-status" role="status">Verifying access to scores and audio…</p>}
             </div>}
           </div>
         </section>
-        <section className="practice-modes" aria-labelledby="practice-title">
-          <div className="practice-heading"><h2 id="practice-title">Practice your way</h2><p>MIDI keyboard or computer keys</p></div>
-          <div className="practice-grid">
-            {modes.map((mode) => (
-              <button className="practice-card" key={mode.id} disabled={!authorized} onClick={() => openPractice(mode.id)}>
-                <span className="practice-card-key">{mode.key} <span aria-hidden="true">↗</span></span>
-                <strong>{mode.title}</strong>
-                <span>{mode.description}</span>
-              </button>
-            ))}
-          </div>
+        <section className="landing-learning" aria-labelledby="landing-paths-title">
+          <h2 id="landing-paths-title">Learning paths</h2>
+          <p>Choose a skill to work on. Each path gives you an ordered playlist and tracks your progress.</p>
+          <PathCards progress={progress.all()} disabled={!authorized} onChoose={(id) => {
+            player.current?.pause()
+            onPath(id)
+          }} />
+          <PracticeRoutine today={progress.dayLog()[today]} />
         </section>
       </main>
-      <footer className="landing-footer landing-width"><a href="https://eltania.com">Eltania</a><span>Étude · Piano practice</span></footer>
+      <footer className="landing-footer landing-width">
+        <nav className="footer-links" aria-label="Eltania">
+          <a href="https://eltania.com/" onClick={() => player.current?.pause()}>
+            <img src={eltaniaIcon} alt="" width="17" height="17" /> Play the Game
+          </a>
+          <a href="https://discord.gg/ptJxyejwXt">Discord</a>
+          <a href="https://www.verovio.org/">Notation by Verovio</a>
+        </nav>
+        <Credits />
+      </footer>
     </div>
   )
 }

@@ -7,7 +7,7 @@ import { Landing } from './ui/Landing'
 const Studio = lazy(() => import('./Studio'))
 
 export default function App() {
-  const [studio, setStudio] = useState<{ browse: boolean; mode?: Mode } | null>(null)
+  const [studio, setStudio] = useState<{ browse: boolean; mode?: Mode; initialPath?: string } | null>(null)
   const [landingKey, renewAccess] = useReducer((generation: number) => generation + 1, 0)
   useEffect(() => {
     const expired = () => {
@@ -18,13 +18,14 @@ export default function App() {
     return () => window.removeEventListener(accessExpired, expired)
   }, [])
 
-  function openStudio(browse: boolean, mode?: Mode) {
+  function openStudio(browse: boolean, mode?: Mode, initialPath?: string) {
     void unlockStudioAudio().catch(() => undefined)
-    setStudio({ browse, mode })
+    setStudio({ browse, mode, initialPath })
   }
 
   if (!studio) return <Landing key={landingKey}
-    onPractice={(mode) => openStudio(false, mode)}
+    onPractice={() => openStudio(false, 'wait')}
+    onPath={(pathId) => openStudio(true, undefined, pathId)}
     onLibrary={() => openStudio(true)} />
 
   return (

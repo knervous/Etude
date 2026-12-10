@@ -1,11 +1,13 @@
 // A small streaming reader for the MEI that Verovio exports. It only collects what practice needs:
-// which staff and layer each note is on, part names and staff groups, ties, grace notes and measures.
+// which staff and layer each note is on, part names and staff groups, ties, grace notes, measures and printed fingerings.
 
 export interface MeiNoteInfo {
   staff: number
   layer: number
   grace: boolean
   tie?: 'i' | 'm' | 't'
+  /** Written letter (c–b), for naming the note as it is spelled. */
+  pname?: string
 }
 
 export interface MeiPartInfo {
@@ -19,6 +21,8 @@ export interface MeiInfo {
   parts: MeiPartInfo[]
   ties: Array<[string, string]>
   measures: Array<{ id: string; label: string; meter: Meter }>
+  /** Printed fingering by note id (the first finger when a substitution like "2-1" is marked). */
+  fingerings: Map<string, number>
 }
 
 export interface Meter {
@@ -58,12 +62,19 @@ export function readMei(mei: string): MeiInfo {
   let root: GroupFrame | null = null
   const stack: GroupFrame[] = []
   let labelStart = -1
+  const fingerings = new Map<string, number>()
+  let fing: { start: number; target: string } | null = null
 
   for (const m of mei.matchAll(tagRe)) {
     const [, close, name, rawAttrs, selfClose] = m
     if (close) {
       if (name === 'staff') staff = 0
       else if (name === 'layer') layer = 0
+      else if (name === 'fing' && fing) {
+        const digit = /[1-5]/.exec(mei.slice(fing.start, m.index).replace(/<[^>]+>/g, ''))
+        if (digit && !fingerings.has(fing.target)) fingerings.set(fing.target, Number(digit[0]))
+        fing = null
+      }
       else if (name === 'scoreDef' && inScoreDef) {
         inScoreDef = false
         scoreDefDone = true
@@ -127,7 +138,7 @@ export function readMei(mei: string): MeiInfo {
       case 'note':
         if (a['xml:id']) {
           const tie = a.tie as MeiNoteInfo['tie']
-          notes.set(a['xml:id'], { staff, layer, grace: !!a.grace, ...(tie ? { tie } : {}) })
+          notes.set(a['xml:id'], { staff, layer, grace: !!a.grace, ...(tie ? { tie } : {}), ...(a.pname ? { pname: a.pname } : {}) })
         }
         break
       case 'syl':
@@ -136,10 +147,13 @@ export function readMei(mei: string): MeiInfo {
       case 'tie':
         if (a.startid && a.endid) ties.push([a.startid.replace(/^#/, ''), a.endid.replace(/^#/, '')])
         break
+      case 'fing':
+        if (a.startid && !selfClose) fing = { start: (m.index ?? 0) + m[0].length, target: a.startid.replace(/^#/, '') }
+        break
     }
   }
 
-  return { notes, ties, measures, parts: partsFrom(root, lyricStaves) }
+  return { notes, ties, measures, fingerings, parts: partsFrom(root, lyricStaves) }
 }
 
 function partsFrom(root: GroupFrame | null, lyricStaves: Set<number>): MeiPartInfo[] {
