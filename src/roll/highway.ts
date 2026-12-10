@@ -1,6 +1,6 @@
 import {
   AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, Color, DoubleSide, Group, InstancedMesh,
-  LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, SRGBColorSpace,
+  LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, type Raycaster, SRGBColorSpace,
   Sprite, SpriteMaterial, Vector3,
 } from 'three'
 import { isBlack, keyCenter, keyWidth, KEYS } from '../hands/keyboard'
@@ -59,6 +59,8 @@ export class NoteHighway {
   length = 520
   readonly tilt = 62 * deg
   private notes: InstancedMesh
+  /** The pitch of each drawn note, by instance, so a click on one can play it. */
+  private pitches = new Int16Array(MAX_NOTES)
   private glows: InstancedMesh
   private labels: Sprite[] = []
   private textures = new Map<string, CanvasTexture>()
@@ -173,6 +175,7 @@ export class NoteHighway {
         m.compose(p, this.rot, sc.set(w, len, THICK))
         this.notes.setMatrixAt(n, m)
         this.notes.setColorAt(n, color)
+        this.pitches[n] = note.pitch
         n++
       }
       if (on && g < 128) {
@@ -207,6 +210,13 @@ export class NoteHighway {
     for (let j = l; j < this.labels.length && this.labels[j].visible; j++) this.labels[j].visible = false
     this.drawBeats(f, k)
     return sounding
+  }
+
+  /** The note the ray meets first, if any, and how far along the ray. */
+  pick(ray: Raycaster): { pitch: number; distance: number } | null {
+    if (!this.notes.count) return null
+    const hit = ray.intersectObject(this.notes, false)[0]
+    return hit?.instanceId === undefined ? null : { pitch: this.pitches[hit.instanceId], distance: hit.distance }
   }
 
   /** Beat lines across the lane, stronger on the downbeat. */

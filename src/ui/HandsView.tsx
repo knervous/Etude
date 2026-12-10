@@ -10,10 +10,17 @@ import { HandsScene, placeHand } from '../hands/scene'
 import { handOf } from '../score/build'
 import type { Score } from '../score/types'
 import type { Prefs, Session } from '../session'
+import { attachNotePointer } from './notePointer'
 import { SKIN } from './skin'
 
 const FINGERS: Finger[] = [1, 2, 3, 4, 5]
 const HELD = { match: '#22c55e', wrong: '#ef4444', ignored: '#94a3b8' } as const
+/** The next keys (with the targets setting), the stuck hint, and accompaniment in the keys-only view. */
+const NEXT = { right: '#5b8def', left: '#b07cf7', single: '#38bdf8' } as const
+const HINT = '#f59e0b'
+const OTHER = '#9aa6b8'
+
+export type View3d = 'hands' | 'roll' | 'keys'
 
 let rigs: Promise<Record<Side, HandRig>> | null = null
 /** Wrist to middle fingertip, mm, near the means for women and men (181 and 193 mm, ANSUR II 2012) and between. */
@@ -56,6 +63,33 @@ function noteFraming(score: Score, t: number, ahead: number, hidden: ReadonlySet
   return Number.isFinite(lo) ? [lo, hi] : null
 }
 
+/**
+ * The keys-only view: the piece's range in whole octaves (at least three), widened to suit the pane's shape
+ * so the keyboard fills it, up to all 88 keys.
+ */
+function keysFraming(score: Score, aspect: number): [number, number] {
+  let lo = Math.max(KEYS.lowest, Math.floor((score.minPitch - 1) / 12) * 12)
+  let hi = Math.min(KEYS.highest, Math.ceil((score.maxPitch + 2) / 12) * 12 - 1)
+  while (hi - lo < 35 && (lo > KEYS.lowest || hi < KEYS.highest)) {
+    if (lo > KEYS.lowest) lo -= 12
+    if (hi - lo < 35 && hi < KEYS.highest) hi += 12
+  }
+  const first = keyCenter(KEYS.lowest) - KEYS.whitePitch / 2
+  const last = keyCenter(KEYS.highest) + KEYS.whitePitch / 2
+  let x0 = Math.max(first, keyCenter(lo) - KEYS.whitePitch / 2)
+  let x1 = Math.min(last, keyCenter(hi) + KEYS.whitePitch / 2)
+  // From 58° up, the framed 120 mm of key and its front edge look about 125 mm deep.
+  const want = Math.min(last - first, aspect * 125)
+  if (x1 - x0 < want) {
+    const grow = (want - (x1 - x0)) / 2
+    x0 -= grow
+    x1 += grow
+    if (x0 < first) [x0, x1] = [first, x1 + first - x0]
+    if (x1 > last) [x0, x1] = [x0 - (x1 - last), last]
+  }
+  return [Math.round(Math.max(first, x0)), Math.round(Math.min(last, x1))]
+}
+
 /** At least two octaves wide, centred on what is shown. */
 function widen([lo, hi]: [number, number]): [number, number] {
   const min = 2 * 7 * KEYS.whitePitch
@@ -73,16 +107,18 @@ const ResetIcon = () => (
 )
 
 /**
- * The 3D keyboard. With `notes` it is the roll: notes fall onto the keys, named as written, and light their
- * keys as they sound, optionally with the hands playing them. Without, it is the hands view. Both follow the
- * score position every frame, and the camera can be turned and reset.
+ * The 3D keyboard. As the roll, notes fall onto the keys, named as written, and light their keys as they
+ * sound, optionally with the hands playing them; as the hands view, the hands play the music; as keys, it is
+ * just the keyboard. All follow the score position every frame, the camera can be turned and reset, and
+ * clicking or tapping a key (or a falling note) plays it.
  */
-export default function HandsView({ session, notes = false }: { session: Session; notes?: boolean }) {
+export default function HandsView({ session, kind = 'hands' }: { session: Session; kind?: View3d }) {
+  const notes = kind === 'roll'
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const sceneRef = useRef<HandsScene | null>(null)
   const [error, setError] = useState<string | null>(null)
   const { prefs } = session
-  const showHands = !notes || prefs.rollHands
+  const showHands = kind === 'hands' || (notes && prefs.rollHands)
   const set = (patch: Partial<Prefs>) => session.setPrefs(patch)
 
   useEffect(() => {
@@ -90,6 +126,8 @@ export default function HandsView({ session, notes = false }: { session: Session
     const view = new HandsScene(canvas)
     sceneRef.current = view
     view.setRoll(notes)
+    view.keysOnly = kind === 'keys'
+    const unpoint = attachNotePointer(canvas.parentElement!, canvas, session, (x, y) => view.pickPitch(x, y))
     let hands: Record<Side, HandRig> | null = null
     let plan: { score: Score; part: number; tempo: number; size: string; plan: PerformancePlan } | null = null
     let profile: HandProfile | null = null
@@ -121,7 +159,7 @@ export default function HandsView({ session, notes = false }: { session: Session
       const { score, engine } = session
       if (!score || !engine) return
       const p = session.prefs
-      const handsOn = !notes || p.rollHands
+      const handsOn = kind === 'hands' || (notes && p.rollHands)
       if (handsOn) load()
       const part = score.parts[session.partIndex]
       // One hand practised: the other hand and its notes are not shown at all.
@@ -148,12 +186,18 @@ export default function HandsView({ session, notes = false }: { session: Session
         handsOn && plan ? handFraming(plan.plan, t, hiddenSide) : null,
         notes ? noteFraming(score, t, ahead, hidden) : null,
       ].filter((s): s is [number, number] => !!s)
-      const [x0, x1] = spans.length ? widen([Math.min(...spans.map((s) => s[0])), Math.max(...spans.map((s) => s[1]))]) : [keyCenter(48), keyCenter(84)]
       const resized = view.resize()
+      const [x0, x1] = kind === 'keys' ? keysFraming(score, canvas.clientWidth / Math.max(1, canvas.clientHeight))
+        : spans.length ? widen([Math.min(...spans.map((s) => s[0])), Math.max(...spans.map((s) => s[1]))]) : [keyCenter(48), keyCenter(84)]
+      // The next keys: always with the targets setting, otherwise only as a hint once the player is stuck.
+      const next = new Map<number, string>()
+      const step = engine.currentStep()
+      const shown = p.targets ? (step?.notes ?? []).filter((n) => !engine.results.has(n.id)) : engine.hint()
+      for (const n of shown) if (!hidden.has(n.staff)) next.set(n.pitch, p.targets ? NEXT[handOf(score, n.staff) ?? 'single'] : HINT)
       view.frame(x0, x1, performance.now(), snap)
       snap = false
       const held = [...session.held].map(([pitch, j]) => `${pitch}${j[0]}`).join()
-      const key = `${t.toFixed(1)}|${held}|${p.hands}|${x0}|${x1}|${handsOn}|${!!hands}|${p.seeThrough}|${p.skinTone}|${p.noteNames}|${p.rollSeconds}|${engine.results.size}`
+      const key = `${t.toFixed(1)}|${held}|${p.hands}|${x0}|${x1}|${handsOn}|${!!hands}|${p.seeThrough}|${p.skinTone}|${p.noteNames}|${p.rollSeconds}|${engine.results.size}|${[...next].join()}`
       if (!resized && !dirty && !view.gliding && key === lastKey) return
       lastKey = key
       dirty = false
@@ -202,6 +246,18 @@ export default function HandsView({ session, notes = false }: { session: Session
           if (!handsOn || !hands) depth.set(pitch, 1)
         }
       }
+      if (kind === 'keys') {
+        // Only the keyboard: what sounds goes down by itself, the player's own notes in their hand's colour
+        // when listening, and the accompaniment in grey.
+        const mine = new Set(engine.settings.mode === 'listen' ? [] : engine.settings.practise)
+        for (const n of score.notes) {
+          if (n.onMs > t) break
+          if (n.onMs + n.durMs <= t || hidden.has(n.staff) || mine.has(n.staff)) continue
+          depth.set(n.pitch, 1)
+          tint.set(n.pitch, engine.settings.mode === 'listen' ? NEXT[handOf(score, n.staff) ?? 'single'] : OTHER)
+        }
+      }
+      for (const [pitch, color] of next) if (!session.held.has(pitch)) tint.set(pitch, color)
       for (const [pitch, judgement] of session.held) {
         depth.set(pitch, 1)
         tint.set(pitch, HELD[judgement])
@@ -213,11 +269,12 @@ export default function HandsView({ session, notes = false }: { session: Session
     return () => {
       disposed = true
       off()
+      unpoint()
       if (hands) for (const rig of Object.values(hands)) rig.root.removeFromParent()
       view.dispose()
       sceneRef.current = null
     }
-  }, [session, notes, error])
+  }, [session, kind, notes, error])
 
   return (
     <div className="hands-view">

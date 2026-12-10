@@ -1,6 +1,6 @@
 import {
   ACESFilmicToneMapping, AmbientLight, BoxGeometry, Color, DirectionalLight, Group, HemisphereLight, Matrix4, Mesh,
-  MeshStandardMaterial, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, Vector3, WebGLRenderer,
+  MeshStandardMaterial, PCFSoftShadowMap, PerspectiveCamera, Raycaster, Scene, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
 } from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { NoteHighway } from '../roll/highway'
@@ -78,6 +78,9 @@ export class HandsScene {
   readonly controls: OrbitControls
   /** The player has moved the camera: automatic framing waits until it is reset. */
   userCamera = false
+  /** Just the keyboard, no hands or roll: framed tightly and seen from higher up. */
+  keysOnly = false
+  private ray = new Raycaster()
 
   readonly canvas: HTMLCanvasElement
 
@@ -127,6 +130,19 @@ export class HandsScene {
       this.highway = null
     }
     this.fit()
+  }
+
+  /** The key, or falling note, under a point on the canvas (client pixels). */
+  pickPitch(clientX: number, clientY: number): number | null {
+    const r = this.canvas.getBoundingClientRect()
+    if (!r.width || !r.height) return null
+    const ndc = new Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1)
+    this.ray.setFromCamera(ndc, this.camera)
+    const meshes = [...this.keys.values()].map((k) => k.mesh)
+    const key = this.ray.intersectObjects(meshes, false)[0]
+    const note = this.highway?.pick(this.ray)
+    if (note && (!key || note.distance < key.distance)) return note.pitch
+    return key ? [...this.keys.values()].find((k) => k.mesh === key.object)!.pitch : null
   }
 
   /** Back to the automatic framing after the player has moved the camera. */
@@ -215,13 +231,17 @@ export class HandsScene {
     // With the roll, the keys are framed to the width first and the lane behind them gets whatever height is
     // left (within limits), seen from a lower angle so it faces the camera. A short, wide pane then shows a
     // large keyboard with a shorter lane rather than a small keyboard under a tall one.
+    // Just the keys: from higher up, so they look as deep as they can in a short pane.
     const roll = this.highway
-    const elevation = (roll ? 34 : 50) * (Math.PI / 180)
-    const target = roll ? new Vector3(cx, 40, -KEYS.whiteLength - 30) : new Vector3(cx, 0, -60)
+    const elevation = (roll ? 34 : this.keysOnly ? 58 : 50) * (Math.PI / 180)
+    const target = roll ? new Vector3(cx, 40, -KEYS.whiteLength - 30) : new Vector3(cx, 0, this.keysOnly ? -70 : -60)
     const corners: Vector3[] = []
-    const front = roll && !this.hands.left?.root.visible && !this.hands.right?.root.visible ? 12 : 45
+    const bare = !this.hands.left?.root.visible && !this.hands.right?.root.visible && (!!roll || this.keysOnly)
+    const front = bare ? 12 : 45
     const height = front > 12 ? 75 : 20
-    for (const x of [x0, x1]) for (const y of [-5, height]) for (const z of [-KEYS.whiteLength, front]) corners.push(new Vector3(x, y, z))
+    // Just the keys may lose the back 30 mm, which only shows the key ends under the fallboard.
+    const back = this.keysOnly ? -KEYS.whiteLength + 30 : -KEYS.whiteLength
+    for (const x of [x0, x1]) for (const y of [-5, height]) for (const z of [back, front]) corners.push(new Vector3(x, y, z))
     const place = (d: number) => {
       this.camera.position.set(cx, target.y + Math.sin(elevation) * d, target.z + Math.cos(elevation) * d)
       this.camera.lookAt(target)

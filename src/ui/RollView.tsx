@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { handOf } from '../score/build'
 import { pitchClassName } from '../score/pitch'
 import type { Session } from '../session'
+import { attachNotePointer } from './notePointer'
 
 const BLACK = new Set([1, 3, 6, 8, 10])
 const COLORS = {
@@ -18,7 +19,8 @@ const COLORS = {
 /**
  * Falling notes onto a keyboard. Time runs downwards; the line above the keys is "now".
  * With keysOnly it is just the keyboard: what you press, and the next keys if asked for.
- * Practising one hand of a two-staff part leaves the other hand's notes out of the roll.
+ * Practising one hand of a two-staff part leaves the other hand's notes out of the roll. Click or tap a key,
+ * or a falling note, to play it.
  */
 export function RollView({ session, keysOnly = false }: { session: Session; keysOnly?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -26,6 +28,31 @@ export function RollView({ session, keysOnly = false }: { session: Session; keys
   useEffect(() => {
     const canvas = canvasRef.current!
     const ctx = canvas.getContext('2d')!
+    // What was last drawn where, in CSS pixels, to find the key or note under a pointer.
+    let hit: { lo: number; hi: number; area: number; kh: number; keyRect: (p: number) => [number, number]; whites: number[]; ww: number } | null = null
+    let drawn: Array<[number, number, number, number, number]> = []
+    const pick = (clientX: number, clientY: number): number | null => {
+      if (!hit) return null
+      const r = canvas.getBoundingClientRect()
+      const x = clientX - r.left
+      const y = clientY - r.top
+      if (y < hit.area) {
+        for (let i = drawn.length - 1; i >= 0; i--) {
+          const [nx, ny, nw, nh, pitch] = drawn[i]
+          if (x >= nx && x <= nx + nw && y >= ny && y <= ny + nh) return pitch
+        }
+        return null
+      }
+      if (y <= hit.area + hit.kh * 0.62) {
+        for (let p = hit.lo; p <= hit.hi; p++) {
+          if (!BLACK.has(p % 12)) continue
+          const [bx, bw] = hit.keyRect(p)
+          if (x >= bx && x <= bx + bw) return p
+        }
+      }
+      return hit.whites[Math.min(hit.whites.length - 1, Math.max(0, Math.floor(x / hit.ww)))] ?? null
+    }
+    const unpoint = attachNotePointer(canvas, canvas, session, pick)
 
     const draw = () => {
       const dpr = window.devicePixelRatio || 1
@@ -61,6 +88,8 @@ export function RollView({ session, keysOnly = false }: { session: Session; keys
       }
       const kh = keysOnly ? H : Math.min(H * 0.32, ww * 5.2, 150)
       const area = H - kh
+      hit = { lo, hi, area, kh, keyRect, whites, ww }
+      drawn = []
       const ahead = session.prefs.rollSeconds * 1000 * engine.settings.tempo
       const pxPerMs = area / ahead
       const pos = engine.position
@@ -113,6 +142,7 @@ export function RollView({ session, keysOnly = false }: { session: Session; keys
         ctx.beginPath()
         ctx.roundRect(x + 1.5, top, Math.max(w - 3, 2), Math.max(bottom - top, 3), Math.min(5, w / 3))
         ctx.fill()
+        drawn.push([x, top, w, Math.max(bottom - top, 3), n.pitch])
         if (stepIds.has(n.id)) {
           ctx.strokeStyle = '#ffffff'
           ctx.lineWidth = 2
@@ -182,8 +212,11 @@ export function RollView({ session, keysOnly = false }: { session: Session; keys
 
     const off = session.on('frame', draw)
     draw()
-    return off
+    return () => {
+      off()
+      unpoint()
+    }
   }, [session, keysOnly])
 
-  return <canvas className={`roll ${keysOnly ? 'keys-only' : ''}`} ref={canvasRef} />
+  return <canvas className={`roll ${keysOnly ? 'keys-only' : ''}`} ref={canvasRef} style={{ touchAction: 'none' }} />
 }

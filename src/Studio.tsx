@@ -169,16 +169,18 @@ export default function Studio({ browse, mode, initialPath, onHome }: { browse: 
   const lower = lowerPaneOf(prefs.view)
   const floating = !!lower && prefs.pip
   const staffPane = prefs.view !== 'roll' ? <StaffPane key="staff" session={session} /> : null
-  // The hands and the rolls are one 3D view (three.js loads when it is first opened), unless the roll is set to
-  // the flat 2D one; the plain keyboard stays 2D.
+  // The keyboard, the rolls and the hands are one 3D view (three.js loads when it is first opened); the
+  // keyboard and the rolls can be drawn flat in 2D instead.
   const rollView = prefs.view === 'both' || prefs.view === 'roll'
-  const lowerPane = rollView && prefs.rollStyle === '2d' ? <RollView key="lower" session={session} />
-    : prefs.view === 'hands' || rollView
+  const flat = prefs.drawing === '2d'
+  const kind3d = prefs.view === 'hands' ? 'hands' : flat ? null : rollView ? 'roll' : prefs.view === 'keys' ? 'keys' : null
+  const lowerPane = kind3d
     ? (
       <Suspense key="lower" fallback={<div className="hands-view loading" role="status">Loading 3D keyboard…</div>}>
-        <HandsView session={session} notes={prefs.view !== 'hands'} />
+        <HandsView session={session} kind={kind3d} />
       </Suspense>
     )
+    : rollView ? <RollView key="lower" session={session} />
     : prefs.view === 'keys' ? <RollView key="lower" session={session} keysOnly /> : null
 
   return (
@@ -258,8 +260,10 @@ export default function Studio({ browse, mode, initialPath, onHome }: { browse: 
         </Popover>
       </header>
 
-      <BarStrip session={session} />
-      <Scrubber session={session} />
+      <div className="bars">
+        <BarStrip session={session} />
+        <Scrubber session={session} />
+      </div>
       <main ref={stageRef} className={`stage view-${prefs.view} ${lower ? (floating ? 'floating' : 'split') : 'single'}`}
         style={lower && !floating ? { '--lower': `${prefs.panes[lower] * 100}%` } as React.CSSProperties : undefined}>
         {floating && prefs.pipSwap ? lowerPane : staffPane}

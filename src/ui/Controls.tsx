@@ -154,7 +154,7 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
   const { prefs, input } = session
   const set = (patch: Partial<Prefs>) => session.setPrefs(patch)
   const rollView = prefs.view === 'both' || prefs.view === 'roll'
-  const roll3d = rollView && prefs.rollStyle === '3d'
+  const roll3d = rollView && prefs.drawing === '3d'
   const hands3d = prefs.view === 'hands' || (roll3d && prefs.rollHands)
   const midiText = {
     unsupported: 'This browser has no Web MIDI. Use Chrome or Edge.',
@@ -179,14 +179,14 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
             />
           </div>
         )}
-        {rollView && (
+        {(rollView || prefs.view === 'keys') && (
           <div className="row">
-            <span className="label">Roll</span>
+            <span className="label">Keyboard</span>
             <Segmented<'3d' | '2d'>
-              label="Roll"
-              value={prefs.rollStyle}
-              onChange={(rollStyle) => set({ rollStyle })}
-              options={[['3d', '3D', 'Notes slide down onto a 3D keyboard; the hands can play them'], ['2d', '2D', 'Flat falling notes: lighter on slower computers']]}
+              label="Keyboard"
+              value={prefs.drawing}
+              onChange={(drawing) => set({ drawing })}
+              options={[['3d', '3D', 'A lit 3D keyboard you can turn; in the roll the notes slide down onto it and the hands can play them'], ['2d', '2D', 'A flat keyboard and falling notes: lighter on slower computers']]}
             />
           </div>
         )}

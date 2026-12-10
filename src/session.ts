@@ -67,8 +67,8 @@ export interface Prefs {
   track: boolean
   /** Colours of the notation: printed paper, warm sepia, dark, or black for low light. */
   staffTheme: 'paper' | 'sepia' | 'dark' | 'night'
-  /** The falling notes in 3D on the hands' keyboard, or flat in 2D. */
-  rollStyle: '3d' | '2d'
+  /** The keyboard and falling notes in 3D (the hands' keyboard), or flat in 2D. */
+  drawing: '3d' | '2d'
   /** 3D views: hands over the falling notes, the notes' names, hands drawn half transparent, and skin tone. */
   rollHands: boolean
   noteNames: boolean
@@ -98,14 +98,14 @@ const defaultPrefs: Prefs = {
   tempo: 0.8,
   hands: 'both',
   accompany: true,
-  layout: 'sheet',
+  layout: 'book',
   view: 'keys',
-  panes: { keys: 0.15, both: 0.38, hands: 0.42 },
+  panes: { keys: 0.22, both: 0.38, hands: 0.42 },
   pip: false,
   pipSwap: false,
   pipRect: { x: 0.6, y: 0.52, w: 0.38, h: 0.44 },
   handSize: 'medium',
-  rollStyle: '3d',
+  drawing: '3d',
   rollHands: false,
   noteNames: true,
   seeThrough: false,
@@ -746,8 +746,20 @@ export class Session extends Emitter<Events> {
       pageHeight: 60000,
       adjustPageHeight: true,
     })
-    this.tk.redoLayout()
+    this.relayout(layout === 'strip' ? 'none' : 'auto')
     return this.tk.renderToSVG(1)
+  }
+
+  private lastBreaks = ''
+
+  /**
+   * Verovio's first layout after an unbroken strip keeps the strip's page width for its line breaks, so
+   * coming back from the strip lays out twice.
+   */
+  private relayout(breaks: 'auto' | 'none'): void {
+    this.tk!.redoLayout()
+    if (this.lastBreaks === 'none' && breaks !== 'none') this.tk!.redoLayout()
+    this.lastBreaks = breaks
   }
 
   /** Verovio pages of a given size in CSS pixels, for the two-page book layout. */
@@ -762,7 +774,7 @@ export class Session extends Emitter<Events> {
       adjustPageWidth: false,
       adjustPageHeight: false,
     })
-    this.tk.redoLayout()
+    this.relayout('auto')
     const pages: string[] = []
     for (let i = 1; i <= this.tk.getPageCount(); i++) pages.push(this.tk.renderToSVG(i))
     return pages
