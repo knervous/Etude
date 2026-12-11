@@ -5,7 +5,7 @@ import featured from '../featured.json'
 import { accessExpired, recordingUrl } from '../media'
 import { ProgressStore, dayKey } from '../progress/store'
 import { scoreFileProblem } from '../score/scoreFile'
-import { LibraryIcon, OpenFileIcon, PauseIcon, PlayIcon } from './icons'
+import { GitHubIcon, LibraryIcon, OpenFileIcon, PauseIcon, PlayIcon } from './icons'
 import { PathCards, PracticeRoutine } from './LearningPaths'
 import { Credits } from './Credits'
 import { FileDrop, OpenFileButton } from './OpenFile'
@@ -230,12 +230,15 @@ export function Landing({ onPractice, onLibrary, onPath, onFile, onPiece }: {
         </section>
       </main>
       <footer className="landing-footer landing-width">
-        <nav className="footer-links" aria-label="Eltania">
+        <nav className="footer-links" aria-label="Links">
           <a href="https://eltania.com/" onClick={() => player.current?.pause()}>
             <img src={eltaniaIcon} alt="" width="17" height="17" /> Play the Game
           </a>
           <a href="https://discord.gg/ptJxyejwXt">Discord</a>
           <a href="https://www.verovio.org/">Notation by Verovio</a>
+          <a href="https://github.com/knervous/Etude">
+            <GitHubIcon /> View the source
+          </a>
         </nav>
         <Credits />
       </footer>

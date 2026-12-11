@@ -14,7 +14,8 @@ import type { PedalSpan, Score, ScoreNote } from '../score/types'
  * a glow sits where it crosses onto the keys. Each note carries its name, as written (F♯ in a sharp key).
  *
  * Score time maps to distance along the lane; nothing here keeps state between frames beyond reused buffers,
- * so seeking and scrubbing show the right picture at once.
+ * so seeking and scrubbing show the right picture at once. Each key can also have its own lane up the roll
+ * (`paintLanes`): a strip as wide as the key, lit as the key is, fading out towards the top.
  */
 
 export const NOTE_COLORS = {
@@ -59,6 +60,13 @@ const MAX_BEATS = 96
 const MAX_PEDALS = 64
 const THICK = 7
 const deg = Math.PI / 180
+const KEY_COUNT = KEYS.highest - KEYS.lowest + 1
+/** A key's lane: from the keys, part way up, and the top; its strength (alpha) at each, as a share of the key's. */
+const LANE_ROWS: Array<[number, number]> = [[0, 1], [0.45, 0.55], [1, 0]]
+/** Lane strength at the keys: an unlit white key, an unlit black key (dark, over the white lanes), and a lit key. */
+const LANE_WHITE = 0.2
+const LANE_BLACK = 0.55
+const LANE_LIT = 0.7
 
 export class NoteHighway {
   readonly group = new Group()
@@ -74,6 +82,9 @@ export class NoteHighway {
   private textures = new Map<string, CanvasTexture>()
   private beats: LineSegments
   private lane: Mesh
+  private keyLanes: Mesh
+  /** Each key's lane, as the vertices it starts at: white keys first, so the black keys' lanes lie over them. */
+  private laneStart = new Map<number, number>()
   private boundary: Mesh
   private readonly dir = new Vector3()
   private readonly normal = new Vector3()
@@ -92,6 +103,27 @@ export class NoteHighway {
     this.lane.renderOrder = -1
     this.group.add(this.lane)
     this.layLane(lo, hi)
+
+    const rows = LANE_ROWS.length
+    const lanes = new BufferGeometry()
+    lanes.setAttribute('position', new BufferAttribute(new Float32Array(KEY_COUNT * rows * 2 * 3), 3))
+    lanes.setAttribute('color', new BufferAttribute(new Float32Array(KEY_COUNT * rows * 2 * 4), 4))
+    const index: number[] = []
+    const order = [...Array(KEY_COUNT).keys()].map((i) => KEYS.lowest + i).sort((a, b) => Number(isBlack(a)) - Number(isBlack(b)))
+    order.forEach((pitch, k) => {
+      const v = k * rows * 2
+      this.laneStart.set(pitch, v)
+      for (let r = 0; r < rows - 1; r++) {
+        const a = v + r * 2
+        index.push(a, a + 1, a + 3, a, a + 3, a + 2)
+      }
+    })
+    lanes.setIndex(index)
+    this.keyLanes = new Mesh(lanes, new MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: DoubleSide }))
+    this.keyLanes.visible = false
+    this.keyLanes.frustumCulled = false
+    this.group.add(this.keyLanes)
+    this.layKeyLanes()
 
     this.notes = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshStandardMaterial({ roughness: 0.38, metalness: 0.05 }), MAX_NOTES)
     this.notes.count = 0
@@ -147,6 +179,47 @@ export class NoteHighway {
     if (Math.abs(mm - this.length) < 1) return
     this.length = mm
     this.layLane(keyCenter(KEYS.lowest) - 30, keyCenter(KEYS.highest) + 30)
+    this.layKeyLanes()
+  }
+
+  /** The keys' lanes on the lane's surface, under the notes and the beat lines: black keys' a little above white keys'. */
+  private layKeyLanes(): void {
+    const pos = this.keyLanes.geometry.getAttribute('position') as BufferAttribute
+    const p = new Vector3()
+    for (const [pitch, v] of this.laneStart) {
+      const half = keyWidth(pitch) / 2
+      const x = keyCenter(pitch)
+      LANE_ROWS.forEach(([share], r) => {
+        this.at(0, share * this.length, isBlack(pitch) ? 0.2 : 0.1, p)
+        pos.setXYZ(v + r * 2, x - half, p.y, p.z)
+        pos.setXYZ(v + r * 2 + 1, x + half, p.y, p.z)
+      })
+    }
+    pos.needsUpdate = true
+  }
+
+  /**
+   * Shows each key's lane, lit in its key's colour where the key is lit (sounding, next, or held: `tint`, by
+   * pitch), or hides them all (null).
+   */
+  paintLanes(tint: ReadonlyMap<number, string> | null): void {
+    this.keyLanes.visible = !!tint
+    if (!tint) return
+    const col = this.keyLanes.geometry.getAttribute('color') as BufferAttribute
+    const c = new Color()
+    for (const [pitch, v] of this.laneStart) {
+      const lit = tint.get(pitch)
+      const black = isBlack(pitch)
+      if (lit) c.set(lit)
+      else if (black) c.setRGB(0, 0, 0)
+      else c.setRGB(0.82, 0.86, 0.94)
+      const strength = lit ? LANE_LIT : black ? LANE_BLACK : LANE_WHITE
+      LANE_ROWS.forEach(([, share], r) => {
+        col.setXYZW(v + r * 2, c.r, c.g, c.b, strength * share)
+        col.setXYZW(v + r * 2 + 1, c.r, c.g, c.b, strength * share)
+      })
+    }
+    col.needsUpdate = true
   }
 
   /** Point on the lane at distance s from the keys, at height h off its surface. */
@@ -318,6 +391,8 @@ export class NoteHighway {
     ;(this.beats.material as LineBasicMaterial).dispose()
     this.lane.geometry.dispose()
     ;(this.lane.material as MeshStandardMaterial).dispose()
+    this.keyLanes.geometry.dispose()
+    ;(this.keyLanes.material as MeshBasicMaterial).dispose()
     this.boundary.geometry.dispose()
     ;(this.boundary.material as MeshBasicMaterial).dispose()
     for (const s of this.labels) s.material.dispose()

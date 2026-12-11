@@ -1,19 +1,23 @@
 // Development page for the hands: tools/hands-lab.html. Not part of the app build.
 // ?t=<ms> freezes time; ?play=1 loops; ?piece=scale|fast|black|bmajor|chords|octaves|alberti|leaps picks the
-// test part; ?cam=x,y,z moves the camera. The readout shows, per frame, the deepest the skin goes into a key
+// test part; ?cam=x,y,z moves the camera; ?size=small|medium|large sets the hand size.
+// ?pose=f:flex,spread,pip,dip;… shows the right hand held still over middle C with those joint angles (degrees,
+// thumb: CMC flexion, abduction, MCP, IP), e.g. ?pose=1:20,30,10,5;2:25,0,45,12 — for checking the rig's axes. The readout shows, per frame, the deepest the skin goes into a key
 // it is not playing (and into its own, beyond the key's travel), the skin's stretch, and per finger its
 // phase, how far the IK falls short of its target and its joint angles.
 import handUrl from '../../public/hand.glb?url'
 import { anglesOf, penetration, Skin } from './audit'
 import { fingerHand } from './fingering'
-import { resetPose, type SolveInfo } from './ik'
+import { resetPose, setFinger, type SolveInfo } from './ik'
 import { poseHand } from './pose'
 import { keyCenter } from './keyboard'
 import { DEFAULT_PARAMS, planHand, sampleHand, type HandTrack } from './motion'
 import type { HandNote } from './notes'
 import { handScale, measureProfile } from './profile'
 import { loadHands, type Finger, type Side } from './rig'
+import { specFor, type HandSize } from './spec'
 import { HandsScene, placeHand } from './scene'
+import { lastArm, type ArmInfo } from './arm'
 
 const params = new URLSearchParams(location.search)
 const info = document.getElementById('info')!
@@ -32,6 +36,9 @@ const PIECES: Record<string, Partial<Record<Side, HandNote[]>>> = {
     left: line('l', [48, 50, 52, 53, 55, 57, 59, 60, 59, 57, 55, 53, 52, 50, 48], 450),
   },
   fast: { right: line('r', upDown([60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84]), 110) },
+  // The tests' scales (contact.test.ts).
+  testscale: { right: line('s', upDown([60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84]), 180) },
+  testleft: { left: line('l', upDown([36, 38, 40, 41, 43, 45, 47, 48, 50, 52, 53, 55, 57, 59, 60]), 180) },
   black: { right: line('r', [66, 68, 70, 73, 75, 73, 70, 68, 66, 63, 61, 63, 66, 70, 68, 66], 220) },
   bmajor: { right: line('r', upDown([59, 61, 63, 64, 66, 68, 70, 71, 73, 75, 76, 78, 80, 82, 83]), 200) },
   alberti: {
@@ -48,8 +55,9 @@ const PIECES: Record<string, Partial<Record<Side, HandNote[]>>> = {
 const piece = PIECES[params.get('piece') ?? 'scale'] ?? PIECES.scale
 const FINGERS: Finger[] = [1, 2, 3, 4, 5]
 
-loadHands(handUrl).then((hands) => {
-  const scale = handScale(hands.right, 185)
+loadHands(handUrl, specFor((params.get('size') ?? 'medium') as HandSize)).then((hands) => {
+  if (params.has('pose')) return gallery(hands)
+  const scale = handScale()
   const profile = measureProfile(hands.right, scale)
   view.setHands(hands)
   const tracks: Partial<Record<Side, HandTrack>> = {}
@@ -113,6 +121,8 @@ loadHands(handUrl).then((hands) => {
       const p = penetration(skin, new Map(frame.down.map((d) => [d.pitch, d.depth])), own)
       const st = skin.stretch()
       const where = (h: typeof p.worst) => (h ? `${fmt(h.depth, 1)} mm (finger ${h.part.finger || 'palm'} segment ${h.part.segment}, key ${h.pitch})` : '0')
+      const arm = armInfo(rig)
+      lines.push(`${side}: wrist flex ${fmt(arm.flex)}° deviation ${fmt(arm.deviation)}° (+ ulnar) forearm rotation ${fmt(arm.twist)}° elbow ${[arm.elbow.x, arm.elbow.y, arm.elbow.z].map((v) => fmt(v)).join(',')}${arm.clamped ? ' (outside playing range)' : ''}`)
       lines.push(`${side}: wrist ${[frame.wrist.x, frame.wrist.y, frame.wrist.z].map((v) => fmt(v)).join(',')} yaw ${fmt(frame.wrist.yaw * 57.3, 1)}°  into keys ${where(p.worst)}  own key ${where(p.own)}  skin stretch ${fmt(st.ratio, 2)}× squash ${fmt(st.squash, 2)}×`)
     }
     view.setKeys(depth, new Map())
@@ -121,3 +131,36 @@ loadHands(handUrl).then((hands) => {
     info.textContent = lines.join('\n')
   })
 })
+
+/** The right hand held still with the joint angles from ?pose, the left hidden. */
+function gallery(hands: Awaited<ReturnType<typeof loadHands>>): void {
+  view.setHands(hands)
+  hands.left.root.visible = false
+  const rig = hands.right
+  const angles = new Map<Finger, number[]>()
+  for (const part of (params.get('pose') ?? '').split(';')) {
+    const [f, list] = part.split(':')
+    if (f && list) angles.set(Number(f) as Finger, list.split(',').map(Number))
+  }
+  const cx = keyCenter(62)
+  view.renderer.setAnimationLoop((now) => {
+    if (view.resize()) view.frame(cx - 120, cx + 120, now, true)
+    resetPose(rig)
+    placeHand(rig, { x: cx, y: 90, z: 70, yaw: 0, pitch: (Number(params.get('pitch') ?? -10) * Math.PI) / 180, roll: 0 }, handScale())
+    for (const [f, [flex = 0, spread = 0, pip = 0, dip = 0]] of angles) setFinger(rig, f, { flex, spread, pip, dip })
+    rig.root.updateMatrixWorld(true)
+    if (params.has('cam')) {
+      const [x, y, z] = (params.get('cam') ?? '').split(',').map(Number)
+      view.userCamera = true
+      view.camera.position.set(x, y, z)
+      controls.target.set(cx, 40, 0)
+    }
+    controls.update()
+    view.render()
+    info.textContent = `pose ${params.get('pose')}`
+  })
+}
+
+function armInfo(rig: Parameters<typeof lastArm>[0]): ArmInfo {
+  return lastArm(rig)
+}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import type { Prefs, Session } from '../session'
 import { DEFAULT_PANES, PANE_NAMES, ZOOM_MAX, ZOOM_MIN, zoomBy, zoomPercent, type LowerPane } from './layoutPrefs'
+import { BookIcon, PageIcon, StripIcon } from './icons'
 import { StaffView } from './StaffView'
 
 /** − 100% + for the notation size. */
@@ -15,7 +16,63 @@ export function ZoomControl({ session, className = '' }: { session: Session; cla
   )
 }
 
-/** The staff with its own zoom control; Ctrl + wheel over it zooms too. */
+/**
+ * The keyboard pane's switches, over it: the notes falling onto the keys (under the staff; the roll always has them),
+ * the hands playing (3D), the falling notes' names, the keys' lanes up the roll, see-through hands, and the next keys
+ * lit (without falling notes, which show what comes anyway).
+ */
+export function KeyboardToggles({ session, roll, three }: { session: Session; roll: boolean; three: boolean }) {
+  const { prefs } = session
+  const set = (patch: Partial<Prefs>) => session.setPrefs(patch)
+  const notes = roll || prefs.falling
+  const hands = three && prefs.showHands
+  return (
+    <>
+      {!roll && (
+        <button type="button" aria-pressed={prefs.falling} onClick={() => set({ falling: !prefs.falling })} title="Notes fall onto the keys as they come (a piano roll)">Roll</button>
+      )}
+      {three && (
+        <button type="button" aria-pressed={prefs.showHands} onClick={() => set({ showHands: !prefs.showHands })} title="Hands play the music, with the finger for each note">Hands</button>
+      )}
+      {notes && (
+        <button type="button" aria-pressed={prefs.noteNames} onClick={() => set({ noteNames: !prefs.noteNames })} title="Each falling note's name, as written">Names</button>
+      )}
+      {notes && (
+        <button type="button" aria-pressed={prefs.keyLanes} onClick={() => set({ keyLanes: !prefs.keyLanes })}
+          title="Each key's lane up the roll, lit as its key is, so you see where the coming notes land">Lanes</button>
+      )}
+      {hands && (
+        <button type="button" aria-pressed={prefs.seeThrough} onClick={() => set({ seeThrough: !prefs.seeThrough })} title="Draw the hands half transparent, to see the keys under them">See-through</button>
+      )}
+      {!notes && (
+        <button type="button" aria-pressed={prefs.targets} onClick={() => set({ targets: !prefs.targets })} title="Light the keys of the next notes (off trains reading: the keys only show what you press)">Next keys</button>
+      )}
+    </>
+  )
+}
+
+const LAYOUTS: Array<[Prefs['layout'], string, () => ReactNode]> = [
+  ['sheet', 'Page: systems wrap like printed music', PageIcon],
+  ['book', 'Book: two pages side by side that turn as you play', BookIcon],
+  ['strip', 'Strip: one long line that scrolls past', StripIcon],
+]
+
+/** Page, book or strip, as icons over the staff. */
+function LayoutControl({ session }: { session: Session }) {
+  const { layout } = session.prefs
+  return (
+    <div className="layout-control on-paper" role="radiogroup" aria-label="Staff layout">
+      {LAYOUTS.map(([value, title, Glyph]) => (
+        <button key={value} type="button" role="radio" aria-checked={layout === value} aria-label={title.split(':')[0]} title={title}
+          onClick={() => session.setPrefs({ layout: value })}>
+          <Glyph />
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** The staff with its own zoom and layout controls; Ctrl + wheel over it zooms too. */
 export function StaffPane({ session }: { session: Session }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -42,7 +99,10 @@ export function StaffPane({ session }: { session: Session }) {
   return (
     <div className="staff-pane" ref={ref} data-staff-theme={session.prefs.staffTheme}>
       <StaffView session={session} />
-      <ZoomControl session={session} className="on-paper" />
+      <div className="staff-tools">
+        <ZoomControl session={session} className="on-paper" />
+        <LayoutControl session={session} />
+      </div>
     </div>
   )
 }
@@ -71,16 +131,13 @@ export function StaffThemePicker({ session }: { session: Session }) {
 }
 
 const VIEWS: Array<[Prefs['view'], string, string]> = [
-  ['staff', 'Staff', 'Notation only'],
-  ['keys', 'Staff + keys', 'Notation over a keyboard that shows what you play'],
-  ['both', 'Staff + roll', 'Notation over falling notes'],
-  ['hands', 'Staff + hands', 'Notation over hands that show the fingering and hand positions'],
-  ['roll', 'Roll', 'Falling notes only'],
+  ['staff', 'Staff', 'The notation; switches on it add a keyboard under it, and on that falling notes and hands'],
+  ['roll', 'Piano roll', 'Notes falling onto the keyboard, filling the screen; switches on it add hands and names'],
 ]
 
 /** A small drawing of each view's layout. */
 function ViewSketch({ view }: { view: Prefs['view'] }) {
-  const paper = view === 'roll' ? null : view === 'staff' ? [2, 2, 60, 36] : [2, 2, 60, view === 'keys' ? 26 : 20]
+  const paper = view === 'roll' ? null : [2, 2, 60, 36]
   const staffLines = (y: number) => [0, 1, 2, 3, 4].map((i) => <line key={`${y}-${i}`} x1={8} x2={56} y1={y + i * 1.6} y2={y + i * 1.6} />)
   const keys = (top: number) => (
     <g>
@@ -93,19 +150,11 @@ function ViewSketch({ view }: { view: Prefs['view'] }) {
     <svg viewBox="0 0 64 40" className="view-sketch" aria-hidden>
       <rect x={0.5} y={0.5} width={63} height={39} rx={3} className="sk-frame" />
       {paper && <rect x={paper[0]} y={paper[1]} width={paper[2]} height={paper[3]} rx={1.5} className="sk-paper" />}
-      {paper && <g className="sk-ink">{staffLines(7)}{view === 'staff' && staffLines(20)}{view === 'staff' && staffLines(29)}</g>}
-      {view === 'keys' && keys(30)}
-      {(view === 'both' || view === 'roll') && (
+      {paper && <g className="sk-ink">{staffLines(7)}{staffLines(20)}{staffLines(29)}</g>}
+      {view === 'roll' && (
         <g>
-          {[[10, 8], [22, 14], [31, 6], [44, 10], [52, 12]].map(([x, h], i) => <rect key={i} x={x} y={(view === 'roll' ? 4 : 24) + i % 3 * 2} width={4} height={h * (view === 'roll' ? 1.5 : 0.6)} rx={1} className="sk-note" />)}
-          {keys(view === 'roll' ? 31 : 33)}
-        </g>
-      )}
-      {view === 'hands' && (
-        <g>
-          {keys(25)}
-          <path d="M16 38c-1-6 0-9 2-11l1-4 1.4 3.6.8-4.6 1.3 4.6.9-4 1 4.6c2 1 2.6 4 2 10.8z" className="sk-hand" />
-          <path d="M40 38c-.6-6.8 0-9.8 2-10.8l1-4.6.9 4 1.3-4.6.8 4.6 1.4-3.6 1 4c2 2 3 5 2 11z" className="sk-hand" />
+          {[[10, 8], [22, 14], [31, 6], [44, 10], [52, 12]].map(([x, h], i) => <rect key={i} x={x} y={4 + i % 3 * 2} width={4} height={h * 1.5} rx={1} className="sk-note" />)}
+          {keys(31)}
         </g>
       )}
     </svg>

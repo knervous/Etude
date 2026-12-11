@@ -3,9 +3,10 @@ import type { Prefs, Session } from '../session'
 export type LowerPane = keyof Prefs['panes']
 export const DEFAULT_PANES: Prefs['panes'] = { keys: 0.15, both: 0.38, hands: 0.42 }
 
-/** The pane under the staff for a view, if it has one. */
-export function lowerPaneOf(view: Prefs['view']): LowerPane | null {
-  return view === 'keys' || view === 'both' || view === 'hands' ? view : null
+/** The pane under the staff, if it shows: named (and sized) by what it shows. */
+export function lowerPaneOf(prefs: Prefs): LowerPane | null {
+  if (prefs.view !== 'staff' || !prefs.keyboard) return null
+  return prefs.falling ? 'both' : prefs.showHands && prefs.drawing === '3d' ? 'hands' : 'keys'
 }
 
 export const PANE_NAMES: Record<LowerPane, string> = { keys: 'Keyboard', both: 'Falling notes', hands: 'Hands' }

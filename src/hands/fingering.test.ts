@@ -154,3 +154,94 @@ describe('fingering (Etude rules)', () => {
     expect(performance.now() - t0).toBeLessThan(1000)
   })
 })
+
+describe('flexible fingering', () => {
+  const pinAt = (notes: HandNote[], id: string, f: Finger) => notes.map((n) => (n.id === id ? { ...n, user: f } : n))
+
+  test("each note's alternatives cost exactly what the best fingering through them costs", () => {
+    const pieces = [
+      line([60, 64, 62, 65, 64, 67, 65, 69, 67, 72]),
+      line([64, 64, 65, 67, 67, 65, 64, 62, 60, 60, 62, 64, 64, 62, 62]),
+      [note('c', 60, 0, 1000), note('e', 64, 0, 500), note('g', 67, 500, 500), note('a', 69, 1000), note('f', 65, 1250)],
+    ]
+    for (const notes of pieces) {
+      const free = fingerHand('right', notes)
+      for (const n of notes) {
+        const list = free.candidates.get(n.id)!
+        // (Equal-cost fingerings can tie: the chosen finger is among those at no extra cost.)
+        expect(list[0].regret).toBe(0)
+        expect(list.find((c) => c.finger === free.fingers.get(n.id))?.regret).toBe(0)
+        for (const { finger, regret } of list) {
+          const pinned = fingerHand('right', pinAt(notes, n.id, finger))
+          expect(pinned.fingers.get(n.id)).toBe(finger)
+          expect(pinned.cost - free.cost).toBeCloseTo(regret, 1)
+        }
+      }
+    }
+  })
+
+  test("the player's finger wins over the printed one, and the solver follows it", () => {
+    const notes = [note('a', 60, 0), note('b', 62, 250, 250, 2), note('c', 64, 500)]
+    const r = fingerHand('right', pinAt(notes, 'b', 3))
+    expect(r.fingers.get('b')).toBe(3)
+    expect(r.source.get('b')).toBe('user')
+    expect(r.source.get('a')).toBe('suggested')
+    expect(r.fingers.get('a')).not.toBe(3)
+  })
+
+  test('a pinned note still offers its other fingers, priced as if its pin were lifted', () => {
+    const notes = line([60, 62, 64, 65, 67, 65, 64, 62, 60])
+    const free = fingerHand('right', notes)
+    const id = notes[4].id
+    const other = free.candidates.get(id)!.find((c) => c.finger !== free.fingers.get(id))!
+    const pinned = fingerHand('right', pinAt(notes, id, other.finger))
+    // Clicking on cycles through every playable finger, not just the pinned one.
+    const list = pinned.candidates.get(id)!
+    expect(list.length).toBeGreaterThan(1)
+    expect(list.find((c) => c.finger === other.finger)?.regret).toBe(0)
+    // With the pin lifted, the free solve's finger is the best again: it costs nothing extra.
+    expect(list.find((c) => c.finger === free.fingers.get(id))!.regret).toBeCloseTo(0, 1)
+    expect(pinned.cost - free.cost).toBeCloseTo(other.regret, 1)
+  })
+
+  test('of pins that cannot all be kept, only as few as needed are dropped', () => {
+    // Printed 3-2-5 on C-E-G: 3 under 2 crosses, so one of those two goes; the 5 on G stays printed.
+    const chord = [note('c', 60, 0, 500, 3), note('e', 64, 0, 500, 2), note('g', 67, 0, 500, 5)]
+    const r = fingerHand('right', chord)
+    expect(r.conflicts).toHaveLength(1)
+    expect(r.source.get('g')).toBe('printed')
+    expect(r.fingers.get('g')).toBe(5)
+  })
+
+  test('pins that cannot all be kept are dropped one at a time and reported, printed ones first', () => {
+    // A chord printed 2 under 1 cannot be played without crossing: one mark goes, the other stays.
+    const chord = [note('lo', 60, 0, 500, 2), note('hi', 64, 0, 500, 1)]
+    const r = fingerHand('right', chord)
+    expect(r.conflicts).toHaveLength(1)
+    const kept = r.conflicts[0] === 'lo' ? 'hi' : 'lo'
+    expect(r.source.get(kept)).toBe('printed')
+    // A player's pin outranks a printed one in the same conflict.
+    const mixed = fingerHand('right', pinAt(chord, 'lo', 2))
+    expect(mixed.conflicts).toEqual(['hi'])
+    expect(mixed.fingers.get('lo')).toBe(2)
+  })
+
+  test('the taught arpeggio fingering wins clearly at every hand size, not by a near-tie', () => {
+    // With Balliauw et al.'s crossing limits the thumb passes under the third finger across a fourth within
+    // its range, so 1-2-3-1-2-3-5 beats the next fingering by more than a point (it was a tie under Parncutt's).
+    const notes = line([60, 64, 67, 72, 76, 79, 84])
+    for (const size of ['small', 'medium', 'large'] as const) {
+      const r = fingerHand('right', notes, etude(size))
+      expect(notes.map((n) => r.fingers.get(n.id)).join('')).toBe('1231235')
+      for (const n of notes) for (const c of r.candidates.get(n.id)!) if (c.finger !== r.fingers.get(n.id)) expect(c.regret).toBeGreaterThan(1)
+    }
+  })
+
+  test('a bigger hand never pays more for the same wide stretch', () => {
+    const tenth = [note('c', 60, 0, 500), note('e', 76, 0, 500)]
+    const costs = (['small', 'medium', 'large'] as const).map((h) => fingerHand('right', tenth, etude(h)).cost)
+    expect(costs[1]).toBeLessThanOrEqual(costs[0])
+    expect(costs[2]).toBeLessThanOrEqual(costs[1])
+    expect(costs[0]).toBeGreaterThan(costs[2])
+  })
+})

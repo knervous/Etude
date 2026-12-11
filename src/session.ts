@@ -8,9 +8,13 @@ import { median, ProgressStore } from './progress/store'
 import { readRecent, withRecent, type RecentPiece } from './recent'
 import { buildScore } from './score/build'
 import { midiToMusicXml } from './score/midiImport'
-import { isMidiFile, localPiece, localPieceId, scoreFileProblem } from './score/scoreFile'
+import { isLocalId, isMidiFile, localPiece, localPieceId, scoreFileProblem } from './score/scoreFile'
 import type { PedalSpan, Score, ScoreNote } from './score/types'
 import { getToolkit, loadInto } from './score/verovio'
+import { setPin, type ShownFinger } from './hands/pins'
+import { viewOf, type SavedPrefs } from './views'
+import { isTechnique, techniqueBytes } from './practice/technique'
+import type { Finger } from './hands/rig'
 
 export interface PieceEntry {
   id: string
@@ -28,10 +32,19 @@ export interface PieceEntry {
 }
 
 export type Hands = 'both' | 'right' | 'left'
+
+/** A technique exercise's score, written out (practice/technique.ts). */
+async function exercise(id: string): Promise<ArrayBuffer> {
+  const bytes = techniqueBytes(id)
+  if (!bytes) throw new Error('This exercise is not one Étude knows how to write')
+  return bytes
+}
 export interface PracticeSetup {
   mode?: Mode
   tempo?: number
   wholePiece?: boolean
+  /** Semitones from the written key (else the piece's saved transposition). */
+  transpose?: number
 }
 
 export interface Summary {
@@ -59,10 +72,12 @@ export interface Prefs {
   accompany: boolean
   /** sheet: one long page; book: two pages side by side that turn as you play; strip: one line. */
   layout: 'sheet' | 'book' | 'strip'
-  /** staff: notation only; keys: notation over a keyboard; both: notation over falling notes; roll: falling notes only;
-   *  hands: notation over a 3D keyboard with both hands playing the part. */
-  view: 'staff' | 'keys' | 'both' | 'roll' | 'hands'
-  /** Height of the lower pane (keyboard, roll or hands) as a share of the stage, per view. */
+  /** staff: the notation, with a keyboard under it when `keyboard` is on; roll: falling notes over the keyboard alone. */
+  view: 'staff' | 'roll'
+  /** Under the staff: the keyboard, with the notes falling onto it when `falling` is on. */
+  keyboard: boolean
+  falling: boolean
+  /** Height of the pane under the staff as a share of the stage, by what it shows (keyboard, falling notes, hands). */
   panes: { keys: number; both: number; hands: number }
   /** The lower pane floats over the staff in a picture-in-picture window; with `pipSwap` the staff floats instead. */
   pip: boolean
@@ -75,11 +90,15 @@ export interface Prefs {
   staffTheme: 'paper' | 'sepia' | 'dark' | 'night'
   /** The keyboard and falling notes in 3D (the hands' keyboard), or flat in 2D. */
   drawing: '3d' | '2d'
-  /** 3D views: hands over the falling notes, the notes' names, hands drawn half transparent, and skin tone. */
-  rollHands: boolean
+  /** 3D keyboard: the hands playing, the falling notes' names, hands drawn half transparent, skin tone, and the camera
+   *  held where it is instead of following the music. */
+  showHands: boolean
   noteNames: boolean
+  /** The roll: each key's lane up it, lit as its key is, fading towards the top. */
+  keyLanes: boolean
   seeThrough: boolean
   skinTone: 'neutral' | 'light' | 'medium-light' | 'medium' | 'medium-dark' | 'dark'
+  lockCamera: boolean
   /** The pieces opened most recently, newest first: always kept, tracking or not (the home page shows them). */
   recent: RecentPiece[]
   /** Play with the concert grand: remembered, and loaded again as soon as the studio's audio starts. */
@@ -109,17 +128,21 @@ const defaultPrefs: Prefs = {
   hands: 'both',
   accompany: true,
   layout: 'book',
-  view: 'keys',
+  view: 'staff',
+  keyboard: true,
+  falling: false,
   panes: { keys: 0.22, both: 0.38, hands: 0.42 },
   pip: false,
   pipSwap: false,
   pipRect: { x: 0.6, y: 0.52, w: 0.38, h: 0.44 },
   handSize: 'medium',
   drawing: '3d',
-  rollHands: false,
+  showHands: false,
   noteNames: true,
+  keyLanes: false,
   seeThrough: false,
   skinTone: 'neutral',
+  lockCamera: false,
   recent: [],
   grand: false,
   staffTheme: 'sepia',
@@ -145,6 +168,8 @@ type Events = {
   rerender: void
   summary: Summary
   wrong: { pitch: number; near: ScoreNote | null }
+  /** The fingering shown on the staff changed (or was hidden). */
+  fingering: void
 }
 
 class Emitter<T extends Record<string, unknown>> {
@@ -161,6 +186,8 @@ class Emitter<T extends Record<string, unknown>> {
 
 export class Session extends Emitter<Events> {
   readonly input = new InputHub()
+  /** Fingers to show on the staff by glyph id, while the hands view plans them; null when not shown. */
+  fingering: ReadonlyMap<string, ShownFinger> | null = null
   synth: Synth | null = null
   tk: VerovioToolkit | null = null
   piece: PieceEntry | null = null
@@ -168,6 +195,8 @@ export class Session extends Emitter<Events> {
   engine: PracticeEngine | null = null
   prefs: Prefs
   partIndex = 0
+  /** Semitones the open piece is transposed by from its written key (the score, its sound and the hands). */
+  transpose = 0
   loop: { from: number; to: number } | null = null
   loopOn = false
   loading = false
@@ -208,11 +237,11 @@ export class Session extends Emitter<Events> {
 
   constructor() {
     super()
-    const stored: Partial<Prefs> & { midiSoundVersion?: number } = JSON.parse(localStorage.getItem('etude.prefs') ?? '{}')
-    const { midiSoundVersion, ...saved } = stored
+    const stored: SavedPrefs & { midiSoundVersion?: number } = JSON.parse(localStorage.getItem('etude.prefs') ?? '{}')
+    const { midiSoundVersion, rollHands: _, ...saved } = stored
     // Older versions saved "off" even when the player had never chosen a MIDI sound setting.
     const echo = midiSoundVersion === 1 ? saved.echo ?? defaultPrefs.echo : defaultPrefs.echo
-    this.prefs = { ...defaultPrefs, ...saved, echo, recent: readRecent() }
+    this.prefs = { ...defaultPrefs, ...saved, ...viewOf(stored), echo, recent: readRecent() } as Prefs
     this.input.onNote((e) => this.onInput(e))
     this.input.onPedal((down) => {
       this.sustained = down
@@ -264,6 +293,20 @@ export class Session extends Emitter<Events> {
   /** Whether practice is being recorded: only when the player asked for it or is in a lesson. */
   get tracking(): boolean {
     return this.prefs.track || this.lesson
+  }
+
+  /** Shows (or with null hides) fingers on the staff. */
+  showFingering(fingering: ReadonlyMap<string, ShownFinger> | null): void {
+    if (fingering === this.fingering) return
+    this.fingering = fingering
+    this.emit('fingering', undefined)
+  }
+
+  /** The player chooses a finger for an engraved note (null: back to the suggestion); the hands replan. */
+  pinFinger(glyph: string, finger: Finger | null): void {
+    if (!this.piece) return
+    setPin(this.piece.id, glyph, finger)
+    this.emit('change', undefined)
   }
 
   setLesson(on: boolean): void {
@@ -456,7 +499,22 @@ export class Session extends Emitter<Events> {
       hands: this.prefs.hands,
       partIndex: this.partIndex,
       loop: this.loopOn ? this.loop : null,
+      transpose: this.transpose,
     })
+  }
+
+  /**
+   * Transposes the open piece by `semitones` from its written key (−12 to 12): it opens again in the new key, its
+   * notes, sound and fingering all moved, and the hands planned and baked afresh for it (hands/bake.ts).
+   */
+  setTranspose(semitones: number): void {
+    const piece = this.piece
+    const loaded = this.loaded
+    const n = Math.max(-12, Math.min(12, Math.round(semitones)))
+    if (!piece || !loaded || n === this.transpose) return
+    this.transpose = n
+    this.rememberSettings()
+    void this.load(piece, { mode: this.prefs.mode, tempo: this.prefs.tempo, transpose: n }, isLocalId(piece.id) ? loaded.data : undefined)
   }
 
   /** Initializes the synth after a user gesture has unlocked the audio context. */
@@ -632,11 +690,13 @@ export class Session extends Emitter<Events> {
     try {
       const [tk, data] = await Promise.all([
         getToolkit(),
-        file ?? fetchMedia('library/' + piece.file, request.signal).then((r) => r.arrayBuffer()),
+        // Technique exercises are written here rather than fetched (practice/technique.ts).
+        file ?? (isTechnique(piece.id) ? exercise(piece.id) : fetchMedia('library/' + piece.file, request.signal).then((r) => r.arrayBuffer())),
       ])
       if (request.signal.aborted) return
       replaced = true
-      if (!loadInto(tk, data, piece.file)) throw new Error(file ? 'Étude could not read it as MusicXML, MXL, MEI or ABC' : 'Verovio could not read this file')
+      const shift = setup?.transpose ?? this.progress.get(piece.id)?.settings?.transpose ?? 0
+      if (!loadInto(tk, data, piece.file, shift)) throw new Error(file ? 'Étude could not read it as MusicXML, MXL, MEI or ABC' : 'Verovio could not read this file')
       const score = buildScore(tk)
       if (!score.notes.length) throw new Error('No notes found in this score')
       // The player's own file: its title and composer as the score gives them.
@@ -644,6 +704,7 @@ export class Session extends Emitter<Events> {
       this.tk = tk
       this.piece = piece
       this.score = score
+      this.transpose = shift
       this.loaded = { data, file: piece.file }
       // Practise the keyboard part by default (a part on two staves), else the first part,
       // unless this piece was practised before: then pick up where it was left.
@@ -704,7 +765,7 @@ export class Session extends Emitter<Events> {
     } catch (e) {
       if (!request.signal.aborted) this.error = `Could not ${file ? `open ${piece.file}` : `load ${piece.title}`}: ${(e as Error).message}`
       // The toolkit is shared: put back the score that is still open, or the staff would go blank.
-      if (replaced && this.tk && this.loaded) loadInto(this.tk, this.loaded.data, this.loaded.file)
+      if (replaced && this.tk && this.loaded) loadInto(this.tk, this.loaded.data, this.loaded.file, this.transpose)
     } finally {
       if (this.loadRequest === request) {
         this.loadRequest = null

@@ -165,10 +165,32 @@ button.play:hover:not(:disabled) { background: #c2d8af; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 34px; border: 1px solid var(--line); background: var(--panel-2); border-radius: 9px; padding: 0 11px; color: var(--muted); white-space: nowrap; flex: none; }
 .chip:hover { color: var(--text); border-color: #3b4a63; }
 .chip.on { color: var(--text); border-color: var(--accent); background: #1f2a40; }
+/* Icon chips (the metronome, the keyboard under the staff): the icon centred; on the metronome, the beat as a dot in the corner that lights on each beat (brighter on the downbeat). */
+.chip.square { position: relative; justify-content: center; width: 34px; padding: 0; }
+.beat-light { position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; transition: background 60ms; }
+.beat-light:not([data-beat='']) { background: var(--accent); }
+.beat-light.down { background: var(--close); box-shadow: 0 0 6px var(--close); }
+.chip.primary { color: var(--text); border-color: var(--accent); background: #1f2a40; }
+.stepper { display: flex; align-items: center; gap: 6px; }
+.stepper .chip { min-width: 34px; justify-content: center; }
+.stepper-value { min-width: 13ch; text-align: center; color: var(--text); font-size: 13px; }
+.technique { padding-top: 13px; }
+.technique h2 { font: 400 clamp(29px, 4vw, 48px)/1.06 Georgia, serif; letter-spacing: -.04em; margin: 0 0 13px; }
+.technique-card small { color: var(--accent); }
+.technique-builder { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); }
+.technique-builder label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.technique-builder select { height: 32px; }
+.technique-go { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.technique-name { color: var(--text); font-size: 13px; max-width: 34ch; }
+.technique-note { color: var(--muted); font-size: 13px; margin: 8px 2px 0; }
 .loop-chip { padding: 0; overflow: hidden; }
 .loop-chip button { display: inline-flex; align-items: center; gap: 6px; height: 100%; border: none; background: transparent; color: inherit; padding: 0 8px 0 11px; }
 .loop-chip button.x { padding: 0 9px 0 6px; border-left: 1px solid var(--line); opacity: .7; }
 .loop-chip button.x:hover { opacity: 1; }
+/* Speeding up after clean passes, switched on the loop itself. */
+.loop-chip button.coach { padding: 0 7px; border-left: 1px solid var(--line); opacity: .55; }
+.loop-chip button.coach:hover { opacity: 1; }
+.loop-chip button.coach[aria-pressed='true'] { color: var(--good); opacity: 1; }
 .loop-chip.on { color: var(--close); border-color: rgba(245, 165, 36, .7); background: rgba(245, 165, 36, .1); }
 .check { display: flex; align-items: center; gap: 5px; color: var(--muted); user-select: none; }
 .check input { accent-color: var(--accent); }
@@ -256,10 +278,19 @@ button.link { border: none; background: none; color: var(--accent); padding: 0; 
 .zoom-control button { border: none; background: transparent; height: 28px; min-width: 30px; padding: 0 8px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .zoom-control button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.07); }
 .zoom-control .zoom-value { min-width: 54px; color: var(--muted); font-weight: 500; border-inline: 1px solid var(--line); }
-.zoom-control.on-paper { position: absolute; top: 10px; right: 22px; z-index: 3; background: color-mix(in srgb, var(--staff-bg) 94%, transparent); border-color: var(--staff-rule); color: var(--staff-ink); box-shadow: 0 2px 10px var(--staff-shadow); opacity: 0.55; transition: opacity 120ms; }
+.zoom-control.on-paper { background: color-mix(in srgb, var(--staff-bg) 94%, transparent); border-color: var(--staff-rule); color: var(--staff-ink); box-shadow: 0 2px 10px var(--staff-shadow); }
+/* Over the staff, top right: the notation size, and under it the layout; each half seen until the pointer is on it. */
+.staff-tools { position: absolute; top: 10px; right: 22px; z-index: 3; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.staff-tools > * { opacity: 0.5; transition: opacity 180ms ease; }
+.staff-tools > :hover, .staff-tools > :focus-within { opacity: 1; }
+.layout-control { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.layout-control button { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 26px; padding: 0; border: none; background: transparent; color: inherit; }
+.layout-control button + button { border-left: 1px solid var(--staff-rule); }
+.layout-control.on-paper { background: color-mix(in srgb, var(--staff-bg) 94%, transparent); border-color: var(--staff-rule); color: var(--staff-ink); box-shadow: 0 2px 10px var(--staff-shadow); }
+.layout-control button:hover { background: color-mix(in srgb, var(--staff-ink) 7%, transparent); }
+.layout-control button[aria-checked='true'] { background: color-mix(in srgb, var(--staff-ink) 14%, transparent); }
 .zoom-control.on-paper .zoom-value { color: color-mix(in srgb, var(--staff-ink) 70%, var(--staff-bg)); border-color: var(--staff-rule); }
 .zoom-control.on-paper button:hover:not(:disabled) { background: color-mix(in srgb, var(--staff-ink) 7%, transparent); }
-.staff-pane:hover .zoom-control.on-paper, .zoom-control.on-paper:focus-within { opacity: 1; }
 
 /* The bar between the staff and the lower pane. */
 .pane-divider { position: relative; display: flex; align-items: center; justify-content: center; background: var(--panel); border-block: 1px solid var(--line); cursor: row-resize; touch-action: none; user-select: none; z-index: 2; }
@@ -278,11 +309,11 @@ button.link { border: none; background: none; color: var(--accent); padding: 0; 
 .pip-bar button { display: grid; place-items: center; width: 26px; height: 22px; border: none; border-radius: 6px; background: transparent; color: var(--muted); }
 .pip-bar button:hover { background: var(--panel-2); color: var(--text); }
 .pip-body { position: relative; display: grid; grid-template-rows: minmax(0, 1fr); min-height: 0; }
-.pip-body .roll, .pip-body .hands-view { border-top: none; }
+.pip-body .roll, .pip-body .hands-view, .pip-body .roll-pane { border-top: none; }
 .pip-resize { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; touch-action: none; background: linear-gradient(135deg, transparent 55%, rgba(173, 202, 151, 0.7) 55%, rgba(173, 202, 151, 0.7) 62%, transparent 62%, transparent 72%, rgba(173, 202, 151, 0.7) 72%, rgba(173, 202, 151, 0.7) 79%, transparent 79%); }
 
 /* Settings: the views as small pictures. */
-.view-picker { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.view-picker { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
 .view-picker button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 7px 4px 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); color: var(--muted); font-size: 12px; }
 .view-picker button:hover { color: var(--text); border-color: #4d604f; }
 .view-picker button.on { border-color: var(--accent); color: var(--text); background: #2a3a2d; box-shadow: inset 0 0 0 1px var(--accent); }
@@ -294,7 +325,6 @@ button.link { border: none; background: none; color: var(--accent); padding: 0; 
 .view-sketch .sk-gap { stroke: #9a9a90; stroke-width: 0.4; }
 .view-sketch .sk-black { fill: #1c2230; }
 .view-sketch .sk-note { fill: #5b8def; }
-.view-sketch .sk-hand { fill: #e3b49a; stroke: #b98c74; stroke-width: 0.5; }
 .view-picker button.on .sk-frame { stroke: var(--accent); }
 .settings .row .zoom-control { margin-left: auto; }
 
@@ -304,6 +334,14 @@ button.link { border: none; background: none; color: var(--accent); padding: 0; 
 .staff-content g.note { cursor: pointer; }
 .staff-content g.note.cur { fill: var(--staff-cur); color: var(--staff-cur); stroke: var(--staff-cur); }
 .staff-content g.note.res-good { fill: var(--staff-good); color: var(--staff-good); stroke: var(--staff-good); }
+/* Fingers the hands view plays with (StaffView, drawFingers): suggested in the ink's grey, the player's own in the cursor's blue. */
+.staff-content .fing-shown { fill: color-mix(in srgb, var(--staff-ink) 68%, transparent); stroke: none; font-family: system-ui, sans-serif; font-weight: 600; cursor: pointer; }
+.staff-content .fing-shown:hover { fill: var(--staff-cur); }
+.staff-content .fing-user { fill: var(--staff-cur); }
+.staff-content .fing-printed { fill: var(--staff-ink); }
+.staff-content .fing-conflict { fill: var(--staff-late); font-style: italic; }
+/* While the hands show their fingers, those numbers stand in for the engraved ones. */
+.staff-content.fing-live g.fing { display: none; }
 .staff-content g.note.res-early { fill: var(--staff-early); color: var(--staff-early); stroke: var(--staff-early); }
 .staff-content g.note.res-late { fill: var(--staff-late); color: var(--staff-late); stroke: var(--staff-late); }
 .staff-content g.note.res-retry, .staff-content g.note.res-hinted { fill: var(--staff-late); color: var(--staff-late); stroke: var(--staff-late); }
@@ -326,6 +364,9 @@ button.link { border: none; background: none; color: var(--accent); padding: 0; 
 .staff-cursor.waiting { background: rgba(var(--staff-wait, 245, 165, 36), 0.16); border-color: rgba(var(--staff-wait, 245, 165, 36), 0.8); }
 
 .roll { width: 100%; height: 100%; display: block; border-top: 1px solid var(--line); }
+/* The flat keyboard with its switches over it. */
+.roll-pane { position: relative; display: grid; grid-template-rows: minmax(0, 1fr); min-height: 0; min-width: 0; border-top: 1px solid var(--line); }
+.roll-pane .roll { border-top: none; }
 .hands-view { position: relative; min-height: 0; border-top: 1px solid var(--line); background: #10141b; }
 .hands-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .hands-view.loading { display: grid; place-items: center; color: var(--muted); }
@@ -495,7 +536,6 @@ button.link { border: none; background: none; color: var(--accent); padding: 0; 
 .menu > button small.bad { color: var(--bad); } .menu > button small.close { color: var(--close); }
 .menu .switch { padding: 8px 6px 2px; border-top: 1px solid var(--line); margin-top: 4px; }
 .menu p { margin: 4px 6px 2px; }
-.coach-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--good); display: inline-block; }
 
 /* Settings: notation colour swatches. */
 .theme-picker { display: flex; gap: 6px; }
@@ -556,7 +596,7 @@ button.link { border: none; background: none; color: var(--accent); padding: 0; 
 .statusbar .tracking { color: var(--accent); font-size: 12px; }
 
 /* 3D view: camera reset and quick toggles in the corner. */
-.view3d-tools { position: absolute; top: 10px; left: 10px; z-index: 4; display: flex; gap: 6px; }
+.view3d-tools { position: absolute; top: 10px; left: 10px; z-index: 4; display: flex; flex-wrap: wrap; gap: 6px; max-width: calc(100% - 20px); }
 .view3d-tools button { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 28px; padding: 0 9px; border: 1px solid rgba(148, 163, 184, 0.28); border-radius: 8px; background: rgba(16, 20, 27, 0.72); color: #cbd5e1; font-size: 12px; backdrop-filter: blur(4px); }
 .view3d-tools button:hover { border-color: rgba(173, 202, 151, 0.7); color: #fff; }
 .view3d-tools button[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); background: rgba(42, 58, 45, 0.85); }
@@ -584,9 +624,13 @@ button.link { border: none; background: none; color: var(--accent); padding: 0; 
 .view3d-busy span { display: inline-flex; align-items: center; gap: 9px; padding: 7px 13px; border-radius: 999px; background: rgba(16, 20, 27, 0.82); border: 1px solid var(--line); color: var(--text); font-size: 12.5px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); animation: view3d-busy-in 180ms ease both; }
 .view3d-busy i { width: 13px; height: 13px; border-radius: 50%; border: 2px solid rgba(173, 202, 151, 0.25); border-top-color: var(--accent); animation: view3d-spin 0.8s linear infinite; }
 @keyframes view3d-spin { to { transform: rotate(360deg); } }
+/* The hands being worked out, in a corner: nothing waits on it, the view and the hands (a quicker solve) go on. */
+.view3d-solving { position: absolute; top: 10px; right: 10px; z-index: 4; display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; border-radius: 999px; background: rgba(16, 20, 27, 0.72); border: 1px solid rgba(148, 163, 184, 0.28); color: #cbd5e1; font-size: 12px; backdrop-filter: blur(4px); pointer-events: none; animation: view3d-busy-in 180ms ease both; }
+.view3d-solving i { width: 11px; height: 11px; border-radius: 50%; border: 2px solid rgba(173, 202, 151, 0.25); border-top-color: var(--accent); animation: view3d-spin 0.8s linear infinite; }
+.view3d-solving b { font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
 @keyframes view3d-busy-in { from { opacity: 0; transform: translateY(3px); } }
 @media (prefers-reduced-motion: reduce) {
-  .view3d-busy i { animation: view3d-pulse 1.4s ease-in-out infinite; border-color: var(--accent); }
+  .view3d-busy i, .view3d-solving i { animation: view3d-pulse 1.4s ease-in-out infinite; border-color: var(--accent); }
   @keyframes view3d-pulse { 50% { opacity: 0.35; } }
 }
 

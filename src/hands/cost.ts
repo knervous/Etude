@@ -1,5 +1,7 @@
 import type { HandNote, Slice } from './notes'
 import type { Finger } from './rig'
+import { HAND_SPECS, type HandSize, type HandSpec } from './spec'
+import { semitoneSpans } from './spans'
 
 /**
  * Ergonomic fingering rules, right hand (the left hand is solved as a mirrored right hand, see fingering.ts).
@@ -15,7 +17,8 @@ import type { Finger } from './rig'
  *    is 14 units), following Jacobs (2001) on the distortion of semitone distances; the practical limits are
  *    a steep cost rather than a wall; and chords are scored pair by pair (rule 14).
  *
- *  - ETUDE: Parncutt's semitone table and rules with Balliauw's soft practical limit (rule 13), chord
+ *  - ETUDE: Parncutt's rules with comfortable and practical span limits sized from the hand (spans.ts),
+ *    Balliauw's soft practical limit (rule 13), chord
  *    rules (14), same finger around a turn (12) and repeated chords (15); Jacobs's relaxations (no
  *    weak-finger or three-four-five rules, one point per unit beyond the relaxed span for every pair); and
  *    three additions:
@@ -203,23 +206,19 @@ export const PARNCUTT: RuleSet = {
   natural: 0,
 }
 
-export type HandSize = 'small' | 'medium' | 'large'
+export type { HandSize } from './spec'
 
-/** Parncutt et al. suggest scaling the span table by about 0.9 for small hands. */
-const HAND_SCALE: Record<HandSize, number> = { small: 0.9, medium: 1, large: 1.1 }
-
-function scaledTable(table: SpanTable, k: number): SpanTable {
-  if (k === 1) return table
-  const out: SpanTable = {}
-  for (const [pair, limits] of Object.entries(table)) out[pair] = limits.map((v) => v * k) as SpanTable[string]
-  return out
-}
-
-export function etude(hand: HandSize = 'medium'): RuleSet {
+/**
+ * Étude's rules for a hand: Parncutt's rules and weights in semitones, with the comfortable and practical
+ * span limits sized from the hand (spans.ts, millimetres over a 13.75 mm average semitone) rather than his
+ * table scaled up or down. His relaxed ranges, which describe a hand lying one finger to a key, stay as they
+ * are.
+ */
+export function etudeFor(spec: HandSpec): RuleSet {
   return {
     ...PARNCUTT,
-    name: `Etude (${hand} hand)`,
-    table: scaledTable(PARNCUTT_SPANS, HAND_SCALE[hand]),
+    name: `Etude (${spec.size} hand, ${spec.length} × ${spec.breadth} mm)`,
+    table: semitoneSpans(spec),
     relOther: 1,
     prac: 10,
     chord: 2,
@@ -235,6 +234,10 @@ export function etude(hand: HandSize = 'medium'): RuleSet {
     timeAware: true,
     natural: 0.5,
   }
+}
+
+export function etude(hand: HandSize = 'medium'): RuleSet {
+  return etudeFor(HAND_SPECS[hand])
 }
 
 export function balliauw(hand: HandSize = 'medium'): RuleSet {

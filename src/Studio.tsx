@@ -9,15 +9,16 @@ import { BarStrip } from './ui/BarStrip'
 import { PedalLight } from './ui/PedalLight'
 import { Scrubber } from './ui/Scrubber'
 import { Calibration } from './ui/Calibration'
-import { LoopChip, MetronomeToggle, Segmented, SettingsPanel, TempoControl } from './ui/Controls'
+import { KeyboardToggle, LoopChip, MetronomeToggle, Segmented, SettingsPanel, TempoControl } from './ui/Controls'
 import { HomeIcon, LibraryIcon, PauseIcon, PlayIcon, RestartIcon, SettingsIcon } from './ui/icons'
 import { Popover } from './ui/Popover'
 import { Library } from './ui/Library'
-import { RollView } from './ui/RollView'
+import { RollPane } from './ui/RollView'
 import { PaneDivider, PipWindow, StaffPane } from './ui/Layout'
 import { lowerPaneOf, PANE_NAMES, zoomBy } from './ui/layoutPrefs'
 import { SummaryPanel } from './ui/Summary'
 import { FileDrop } from './ui/OpenFile'
+import { techniqueCatalogue, techniqueFor } from './practice/technique'
 
 // three.js and the hand model load only when the hands view is first opened.
 const HandsView = lazy(() => import('./ui/HandsView'))
@@ -116,9 +117,12 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
       .then((r) => r.json())
       .then((data: { pieces: PieceEntry[] }) => {
         if (abort.signal.aborted) return
-        setPieces(data.pieces)
-        // The piece asked for, or Grunewald when there is none (or it has left the library).
-        const start = (pieceId ? data.pieces.find((p) => p.id === pieceId) : undefined) ?? data.pieces.find((p) => p.id === featuredId)
+        // The library's pieces and Étude's own technique exercises (practice/technique.ts).
+        const all = [...data.pieces, ...techniqueCatalogue()]
+        setPieces(all)
+        // The piece asked for (any exercise, listed or not), or Grunewald when there is none (or it has left the library).
+        const asked = pieceId ? all.find((p) => p.id === pieceId) ?? techniqueFor(pieceId) : undefined
+        const start = asked ?? data.pieces.find((p) => p.id === featuredId)
         if (!start) throw new Error('Grunewald is unavailable in the library.')
         if (!ownFile.current && (session.piece?.id !== start.id || session.loading)) void session.load(start)
       })
@@ -202,23 +206,21 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
     ready: midi.devices.join(', '),
   }[midi.status]
   const label = (i: number) => barShort(score?.measures[i], String(i + 1))
-  // The staff on top and a keyboard, roll or hands under it; the lower pane can float over the staff.
-  const lower = lowerPaneOf(prefs.view)
+  // The staff, with the keyboard under it (falling notes and hands are switches in that pane), which can float
+  // over the staff; or the piano roll alone.
+  const lower = lowerPaneOf(prefs)
   const floating = !!lower && prefs.pip
-  const staffPane = prefs.view !== 'roll' ? <StaffPane key="staff" session={session} /> : null
-  // The keyboard, the rolls and the hands are one 3D view (three.js loads when it is first opened); the
-  // keyboard and the rolls can be drawn flat in 2D instead.
-  const rollView = prefs.view === 'both' || prefs.view === 'roll'
-  const flat = prefs.drawing === '2d'
-  const kind3d = prefs.view === 'hands' ? 'hands' : flat ? null : rollView ? 'roll' : prefs.view === 'keys' ? 'keys' : null
-  const lowerPane = kind3d
+  const roll = prefs.view === 'roll'
+  const staffPane = !roll ? <StaffPane key="staff" session={session} /> : null
+  // The keyboard, the falling notes and the hands are one 3D view (three.js loads when it is first opened); the
+  // keyboard and the falling notes can be drawn flat in 2D instead.
+  const lowerPane = !roll && !lower ? null : prefs.drawing === '3d'
     ? (
       <Suspense key="lower" fallback={<div className="hands-view"><div className="view3d-busy" role="status"><span><i aria-hidden />Loading the 3D keyboard…</span></div></div>}>
-        <HandsView key={kind3d} session={session} kind={kind3d} />
+        <HandsView session={session} roll={roll} />
       </Suspense>
     )
-    : rollView ? <RollView key="lower" session={session} />
-    : prefs.view === 'keys' ? <RollView key="lower" session={session} keysOnly /> : null
+    : <RollPane key="lower" session={session} roll={roll} />
 
   return (
     <div className="app">
@@ -273,6 +275,7 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
         <TempoControl session={session} />
         <MetronomeToggle session={session} />
         <LoopChip session={session} />
+        {prefs.view === 'staff' && <KeyboardToggle session={session} />}
         {session.tracking && (
           <button className="chip finish" onClick={() => {
             const s = session.finishRun()

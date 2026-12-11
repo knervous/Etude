@@ -11,6 +11,8 @@ export interface HandNote {
   grace: boolean
   /** Finger printed in the score, kept as a constraint. */
   printed?: Finger
+  /** Finger the player chose for this note, kept as a constraint ahead of the printed one. */
+  user?: Finger
 }
 
 /** Notes one hand strikes together, lowest first, and the notes it is still holding down at that moment. */

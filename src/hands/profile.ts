@@ -1,17 +1,27 @@
-import { Quaternion, Vector3 } from 'three'
-import { CHAINS, contactPoint, maxReach, minReach, resetPose, solveFinger } from './ik'
+import { Matrix4, Quaternion, Vector3, type Bone } from 'three'
+import { shoulderOf } from './arm'
+import { CHAINS, chainOf, contactPoint, maxReach, minReach, resetPose, setFinger, solveFinger } from './ik'
+import type { ChainModel, ChainModels } from './reach'
 import { KEYS } from './keyboard'
-import { FINGER_BONES, WRIST_BONE, type Finger, type HandRig } from './rig'
+import { KEY_POSTURE } from './limits'
+import type { Finger, HandRig } from './rig'
+import type { HandSpec } from './spec'
 import { placeHand, type WristPose } from './scene'
 
 /**
- * How one hand model sits on the keys in its playing posture, measured from the rig once it has loaded.
- * The motion planner works from these numbers alone, so it stays a pure function of the score and the
- * profile, and a different hand model or size only changes the profile.
+ * How one hand sits on the keys in its playing posture, measured from the rig once it has loaded (and again
+ * when its size changes). The motion planner works from these numbers alone, so it stays a pure function of
+ * the score and the profile.
  *
- * All values are for the right hand in keyboard millimetres; the left hand is the mirror image (x negated).
+ * The posture is a moderately curved hand played from the knuckles (limits.ts, KEY_POSTURE): the wrist about
+ * 10° extended with the forearm level (Goebl & Palmer 2013), so the knuckles stand a little higher than the
+ * wrist, and the long fingers meet the white keys well in front of the black keys, the middle finger deepest
+ * (Taubman, via Sabo 2020). All values are for the right hand in keyboard millimetres; the left hand is the
+ * mirror image (x negated).
  */
 export interface HandProfile {
+  /** The hand's size (the arm's proportions follow it). */
+  spec: HandSpec
   /** Model units → mm. */
   scale: number
   /** Wrist joint height above the white key tops with the long fingers resting on the keys. */
@@ -29,79 +39,45 @@ export interface HandProfile {
   spread: Record<Finger, [number, number]>
   /** Half the width of each fingertip, mm: how far beside a key a finger must keep to pass it. */
   tipHalf: Record<Finger, number>
+  /**
+   * How far the thumb's contact (the lowest point of its pad, on one side of it) lies from the middle of the
+   * part of the thumb on the key, along x, mm: the planner aims that far off the key's middle so the thumb
+   * sits on its own key and not over the next.
+   */
+  thumbShift: number
   pitch: number
+  /** Each finger's chain, for the planner's reach (reach.ts). */
+  chains: ChainModels
 }
 
 const deg = Math.PI / 180
-const xAxis = new Vector3(1, 0, 0)
-
 /**
- * Extra flex added on top of the gently curved bind pose (~15° MCP, ~23° PIP, ~15° DIP) to reach a
- * natural piano playing posture (~25° MCP, ~40° PIP, ~27° DIP), keeping the wrist level and knuckles
- * comfortably behind the fingertips so middle phalanges clear the black-key fronts.
+ * Hand pitch in the posture: the wrist-to-MCP3 line tipped up 10°. With the forearm level (arm.ts) that is
+ * 10° of wrist extension in the ISB's joint-centre terms (measured on the model: the line is level at pitch 0),
+ * the mean Goebl & Palmer (2013) measured in 12 pianists (10.8°).
  */
-const POSTURE = { mcp: 10 * deg, pip: 17 * deg }
-/** Where the middle finger meets a white key, mm back from the front edge. */
-const MIDDLE_DEPTH = 48
+const POSTURE_PITCH = -10 * deg
+/** Where the middle finger meets a white key, mm back from the front edge (white-key passages: 30–50 mm). */
+const MIDDLE_DEPTH = 42
 
-/** A fixed profile for tests and for planning before the model has loaded (matches the bundled model). */
-export const DEFAULT_PROFILE: HandProfile = {
-  scale: 1007.02,
-  wristHeight: 56,
-  pitch: 4 * deg,
-  reference: {
-    1: { x: -42, z: -83 },
-    2: { x: -21, z: -122 },
-    3: { x: 3, z: -133 },
-    4: { x: 21, z: -121 },
-    5: { x: 33, z: -102 },
-  },
-  whiteDepth: { 1: 10, 2: 37, 3: 48, 4: 36, 5: 17 },
-  root: {
-    1: { x: -17, y: -9, z: -16 },
-    2: { x: -22, y: -6, z: -92 },
-    3: { x: 0, y: -6, z: -91 },
-    4: { x: 17, y: -4, z: -85 },
-    5: { x: 34, y: -5, z: -76 },
-  },
-  reach: { 1: 94, 2: 82, 3: 93, 4: 88, 5: 68 },
-  fold: { 1: 62, 2: 32, 3: 36, 4: 35, 5: 27 },
-  spread: {
-    1: [56 * deg, 55 * deg],
-    2: [26 * deg, 16 * deg],
-    3: [15 * deg, 15 * deg],
-    4: [16 * deg, 16 * deg],
-    5: [12 * deg, 36 * deg],
-  },
-  tipHalf: { 1: 6.6, 2: 6.1, 3: 6.1, 4: 6, 5: 5 },
+/** A fixed profile for tests and for planning before the model has loaded (the medium hand, as measured). */
+export { DEFAULT_PROFILE } from './profileDefault'
+
+/** Model units → mm: the model is built in metres. */
+export function handScale(_rig?: HandRig): number {
+  return 1000
 }
 
-/** Model units → mm for a hand of the given straight length (wrist joint to middle fingertip). */
-export function handScale(rig: HandRig, handLength: number): number {
-  resetPose(rig)
-  rig.root.updateMatrixWorld(true)
-  const inv = rig.root.matrixWorld.clone().invert()
-  const posOf = (name: string) => rig.bones.get(name)!.getWorldPosition(new Vector3()).applyMatrix4(inv)
-  const wrist = posOf(WRIST_BONE)
-  const [, prox, midd, dist] = FINGER_BONES[3]
-  const pMcp = posOf(prox)
-  const pPip = posOf(midd)
-  const pDip = posOf(dist)
-  const straight = wrist.distanceTo(pMcp) + pMcp.distanceTo(pPip) + pPip.distanceTo(pDip) + rig.tipLength[3]
-  return handLength / straight
-}
-
-/** Measures a rig (use the right hand) at a given scale. Leaves the rig at rest. */
-export function measureProfile(rig: HandRig, scale: number, pitch = 4 * deg): HandProfile {
-  const pose: WristPose = { x: 0, y: 100, z: 0, yaw: 0, pitch, roll: 0 }
+/** Measures a rig (use the right hand) in its playing posture. Leaves the rig at rest. */
+export function measureProfile(rig: HandRig, scale = 1000, pitch = POSTURE_PITCH): HandProfile {
+  const s = shoulderOf(rig.side, rig.spec)
+  const pose: WristPose = { x: s.x, y: 120, z: 60, yaw: 0, pitch, roll: 0 }
   const curl = () => {
     resetPose(rig)
     placeHand(rig, pose, scale)
-    for (const f of [2, 3, 4, 5] as Finger[]) {
-      const [, prox, midd, dist] = FINGER_BONES[f]
-      rig.bones.get(prox)!.quaternion.copy(rig.rest.get(prox)!).multiply(new Quaternion().setFromAxisAngle(xAxis, POSTURE.mcp))
-      rig.bones.get(midd)!.quaternion.copy(rig.rest.get(midd)!).multiply(new Quaternion().setFromAxisAngle(xAxis, POSTURE.pip))
-      rig.bones.get(dist)!.quaternion.copy(rig.rest.get(dist)!).multiply(new Quaternion().setFromAxisAngle(xAxis, POSTURE.pip * 0.7))
+    for (const f of [2, 3, 4, 5] as const) {
+      const p = KEY_POSTURE[f]
+      setFinger(rig, f, { flex: p.mcp, spread: 0, pip: p.pip, dip: p.dip })
     }
     rig.root.updateMatrixWorld(true)
   }
@@ -131,8 +107,8 @@ export function measureProfile(rig: HandRig, scale: number, pitch = 4 * deg): Ha
   }
   // The thumb: about a white key below the index finger, nearer the player, on the key tops; drawn in
   // towards the hand only as far as needed to reach the bottom of the key travel too.
-  const want = new Vector3(pads[2].x - KEYS.whitePitch * 0.95, 0, pads[2].z + 36)
-  const cmc = rig.bones.get(FINGER_BONES[1][0])!.getWorldPosition(new Vector3())
+  const want = new Vector3(pads[2].x - KEYS.whitePitch * 1.0, 0, pads[2].z + 38)
+  const cmc = rig.bones.get(CHAINS[1].root)!.getWorldPosition(new Vector3())
   const toward = (k: number) => new Vector3(want.x + (cmc.x - want.x) * k, 0, want.z + (cmc.z - want.z) * k)
   let bestK = 0
   let bestErr = solveFinger(rig, 1, toward(0).setY(bottom))
@@ -149,6 +125,20 @@ export function measureProfile(rig: HandRig, scale: number, pitch = 4 * deg): Ha
   }
   solveFinger(rig, 1, toward(bestK))
   pads[1] = tip(1)
+  // The thumb's footprint: its tip skin within 6 mm of the lowest point, centred.
+  const last = rig.bones.get(CHAINS[1].hinge[CHAINS[1].hinge.length - 1][0])!
+  const pts = rig.tipSkin[1]
+  let sum = 0
+  let count = 0
+  const q = new Vector3()
+  for (let i = 0; i < pts.length; i += 3) {
+    q.set(pts[i], pts[i + 1], pts[i + 2]).applyMatrix4(last.matrixWorld)
+    if (q.y - pads[1].y < 6) {
+      sum += q.x
+      count++
+    }
+  }
+  const thumbShift = count ? Math.round((pads[1].x - sum / count) * 10) / 10 : 0
   const reference = {} as HandProfile['reference']
   for (const f of [1, 2, 3, 4, 5] as Finger[]) reference[f] = { x: Math.round(pads[f].x - pose.x), z: Math.round(pads[f].z - pose.z) }
   const whiteDepth = {} as HandProfile['whiteDepth']
@@ -164,20 +154,62 @@ export function measureProfile(rig: HandRig, scale: number, pitch = 4 * deg): Ha
     root[f] = { x: Math.round(p.x - pose.x), y: Math.round(p.y - pose.y), z: Math.round(p.z - pose.z) }
     reach[f] = Math.round(maxReach(rig, f) * scale)
     fold[f] = Math.round(minReach(rig, f) * scale)
-    spread[f] = [-CHAINS[f].spread[0], CHAINS[f].spread[1]]
+    // How far the tip swings sideways in the palm's plane: a finger's spread; the thumb's swing across the palm
+    // (its spread is palmar abduction, out of the palm's plane).
+    const lateral = f === 1 ? CHAINS[f].flex : CHAINS[f].spread
+    spread[f] = [-lateral[0], lateral[1]]
   }
   const tipHalf = {} as HandProfile['tipHalf']
   for (const f of [1, 2, 3, 4, 5] as Finger[]) {
     const pts = rig.tipSkin[f]
     let lo = Infinity
     let hi = -Infinity
-    // In our bone frame, local X runs across the width of the fingertip.
+    // In the bone frame, local X runs across the width of the fingertip.
     for (let i = 0; i < pts.length; i += 3) {
       lo = Math.min(lo, pts[i])
       hi = Math.max(hi, pts[i])
     }
     tipHalf[f] = Math.round(((hi - lo) / 2) * scale * 10) / 10
   }
+  // The chains, each finger in its posture (the thumb where it was measured above).
+  curl()
+  solveFinger(rig, 1, toward(bestK))
+  const chains = {} as ChainModels
+  for (const f of [1, 2, 3, 4, 5] as Finger[]) chains[f] = measureChain(rig, f, pose, scale)
   resetPose(rig)
-  return { scale, wristHeight: Math.round(pose.y), reference, whiteDepth, root, reach, fold, spread, tipHalf, pitch }
+  return { spec: rig.spec, scale, wristHeight: Math.round(pose.y), reference, whiteDepth, root, reach, fold, spread, tipHalf, thumbShift, pitch, chains }
+}
+
+/** A finger's chain in the hand's frame with the hand placed at `pose` (yaw 0), mm. */
+function measureChain(rig: HandRig, f: Finger, pose: WristPose, scale: number): ChainModel {
+  const spec = CHAINS[f]
+  const root = rig.bones.get(spec.root)!
+  const parent = root.parent as Bone
+  parent.updateWorldMatrix(true, false)
+  const m = new Matrix4().multiplyMatrices(parent.matrixWorld, new Matrix4().compose(root.position, rig.rest.get(spec.root)!, new Vector3(1, 1, 1)))
+  const at = new Vector3()
+  const q = new Quaternion()
+  m.decompose(at, q, new Vector3())
+  const axes = [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)].map((a) => a.applyQuaternion(q))
+  const d = chainOf(rig, f)
+  const r4 = (x: number) => Math.round(x * 1e4) / 1e4
+  const r2 = (x: number) => Math.round(x * 100) / 100
+  // The tip's skin, thinned to about 60 points (its lowest point moves by well under a millimetre).
+  const step = Math.max(1, Math.ceil(d.skin.length / 3 / 60))
+  const skin: number[] = []
+  for (let i = 0; i < d.skin.length; i += 3 * step) skin.push(r2(d.skin[i] * scale), r2(d.skin[i + 1] * scale), r2(d.skin[i + 2] * scale))
+  return {
+    root: [r2(at.x - pose.x), r2(at.y - pose.y), r2(at.z - pose.z)],
+    basis: axes.flatMap((a) => [r4(a.x), r4(a.y), r4(a.z)]),
+    hinges: d.hinges.map((h) => ({ pos: [r2(h.pos.x * scale), r2(h.pos.y * scale), r2(h.pos.z * scale)], rest: [r4(h.rest.x), r4(h.rest.y), r4(h.rest.z), r4(h.rest.w)], share: h.share })),
+    skin,
+    soft: r2(d.soft * scale),
+    pad: [r4(d.pad[0]), r4(d.pad[1])],
+    curl: [r4(d.curl[0]), r4(d.curl[1])],
+    flex: [r4(d.flex[0]), r4(d.flex[1])],
+    spread: [r4(d.spread[0]), r4(d.spread[1])],
+    spreadSign: d.spreadSign,
+    rollSign: d.rollSign,
+    thumb: d.thumb,
+  }
 }

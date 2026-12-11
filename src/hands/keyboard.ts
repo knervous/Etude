@@ -70,3 +70,48 @@ export function keyDrop(z: number, depth = 1): number {
   const arm = z + KEYS.whiteLength + KEYS.pivot
   return arm * Math.sin(depth * Math.atan2(KEYS.dip, KEYS.whiteLength + KEYS.pivot))
 }
+
+/** The pivot of every key, mm behind the back of the white keys (the scene draws the keys this way). */
+const PIVOT = KEYS.whiteLength + KEYS.pivot
+
+/**
+ * How deep a point (keyboard mm) sits inside a key pressed down by `depth` (0–1): the shortest way out
+ * through the top, a side, the front or the back. Zero or less is outside.
+ */
+export function insideKey(pitch: number, depth: number, x: number, y: number, z: number): number {
+  const dx = Math.abs(x - keyCenter(pitch))
+  const half = keyWidth(pitch) / 2
+  if (dx >= half) return 0
+  // Into the key's own frame, undoing its turn about the pivot.
+  const th = depth * Math.atan2(KEYS.dip, PIVOT)
+  const zr = z + PIVOT
+  const c = Math.cos(th)
+  const s = Math.sin(th)
+  const ly = y * c + zr * s
+  const lz = -y * s + zr * c - PIVOT
+  if (isBlack(pitch)) {
+    const front = -(KEYS.whiteLength - KEYS.blackLength)
+    if (ly >= KEYS.blackHeight || ly <= -8 || lz >= front || lz <= -KEYS.whiteLength) return 0
+    return Math.min(half - dx, KEYS.blackHeight - ly, front - lz, lz + KEYS.whiteLength)
+  }
+  if (ly >= 0 || ly <= -KEYS.whiteHeight || lz >= 0 || lz <= -KEYS.whiteLength) return 0
+  return Math.min(half - dx, -ly, -lz, lz + KEYS.whiteLength)
+}
+
+/** Keys whose x range covers each 1 mm of the keyboard. */
+const BUCKETS: number[][] = (() => {
+  const out: number[][] = []
+  for (let p = KEYS.lowest; p <= KEYS.highest; p++) {
+    const half = keyWidth(p) / 2
+    for (let b = Math.floor(keyCenter(p) - half); b <= Math.ceil(keyCenter(p) + half); b++) (out[b] ??= []).push(p)
+  }
+  return out
+})()
+
+const NONE: number[] = []
+
+
+/** The keys whose x range covers keyboard x (mm). */
+export function keysAt(x: number): readonly number[] {
+  return BUCKETS[Math.floor(x)] ?? NONE
+}

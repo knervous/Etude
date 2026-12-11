@@ -1,4 +1,5 @@
 import type { DayLog, PieceProgress } from './store'
+import { mergePins, PINS_KEY, type StoredPins } from '../hands/pins'
 
 /**
  * Moving Étude's saved data between browsers: settings, progress per piece and the practice calendar all
@@ -167,6 +168,9 @@ export function mergeInto(storage: StorageLike, backup: Backup): void {
           : d
       }
       next = merged
+    } else if (k === PINS_KEY && here && typeof here === 'object' && incoming && typeof incoming === 'object') {
+      // Fingers chosen for notes: both sides' choices, the newer one where they differ.
+      next = mergePins(here as StoredPins, incoming as StoredPins)
     } else if (k === 'etude.prefs' && here && typeof here === 'object' && incoming && typeof incoming === 'object') {
       next = { ...(incoming as object), ...(here as object) }
     } else continue

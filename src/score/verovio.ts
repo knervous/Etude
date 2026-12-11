@@ -29,8 +29,9 @@ export const baseOptions: VerovioOptions = {
   transpose: '',
 }
 
-export function loadInto(tk: VerovioToolkit, data: ArrayBuffer, fileName: string): boolean {
-  tk.setOptions({ ...baseOptions })
+/** Loads a score file into the toolkit, transposed by `transpose` semitones (Verovio spells the new key). */
+export function loadInto(tk: VerovioToolkit, data: ArrayBuffer, fileName: string, transpose = 0): boolean {
+  tk.setOptions({ ...baseOptions, transpose: transpose ? `${transpose > 0 ? '+' : ''}${transpose}` : '' })
   // Verovio's zip reader throws on bytes that are not a zip, so look first: a compressed file is read as one
   // whatever its name, and an .mxl that is not compressed is not a score.
   if (isZip(data)) return tk.loadZipDataBuffer(data)

@@ -1,6 +1,8 @@
 import { Matrix4, Quaternion, Vector3 } from 'three'
 import { CHAINS } from './ik'
-import { isBlack, keyCenter, keyWidth, KEYS } from './keyboard'
+import { insideKey, keysAt, KEYS } from './keyboard'
+
+export { insideKey }
 import { canonicalBoneName, FINGER_BONES, type Finger, type HandRig } from './rig'
 
 /**
@@ -47,7 +49,7 @@ export class Skin {
     this.bones = new Float32Array(mesh.skeleton.bones.length * 16)
     const names = mesh.skeleton.bones.map((b) => canonicalBoneName(b.name))
     const partOf = new Map<string, Part>()
-    for (const f of FINGERS) FINGER_BONES[f].forEach((name, k) => partOf.set(name, { finger: f === 1 || k > 0 ? f : 0, segment: k }))
+    for (const f of FINGERS) FINGER_BONES[f].forEach((name, k) => partOf.set(name, { finger: f, segment: k }))
     const v = new Vector3()
     this.part = []
     for (let i = 0; i < pos.count; i++) {
@@ -152,43 +154,6 @@ export class Skin {
   }
 }
 
-/** The pivot of every key, mm behind the back of the white keys (the scene draws the keys this way). */
-const PIVOT = KEYS.whiteLength + KEYS.pivot
-
-/**
- * How deep a point (keyboard mm) sits inside a key pressed down by `depth` (0–1): the shortest way out
- * through the top, a side, the front or the back. Zero or less is outside.
- */
-export function insideKey(pitch: number, depth: number, x: number, y: number, z: number): number {
-  const dx = Math.abs(x - keyCenter(pitch))
-  const half = keyWidth(pitch) / 2
-  if (dx >= half) return 0
-  // Into the key's own frame, undoing its turn about the pivot.
-  const th = depth * Math.atan2(KEYS.dip, PIVOT)
-  const zr = z + PIVOT
-  const c = Math.cos(th)
-  const s = Math.sin(th)
-  const ly = y * c + zr * s
-  const lz = -y * s + zr * c - PIVOT
-  if (isBlack(pitch)) {
-    const front = -(KEYS.whiteLength - KEYS.blackLength)
-    if (ly >= KEYS.blackHeight || ly <= -8 || lz >= front || lz <= -KEYS.whiteLength) return 0
-    return Math.min(half - dx, KEYS.blackHeight - ly, front - lz, lz + KEYS.whiteLength)
-  }
-  if (ly >= 0 || ly <= -KEYS.whiteHeight || lz >= 0 || lz <= -KEYS.whiteLength) return 0
-  return Math.min(half - dx, -ly, -lz, lz + KEYS.whiteLength)
-}
-
-/** Keys whose x range covers each 1 mm of the keyboard. */
-const BUCKETS: number[][] = (() => {
-  const out: number[][] = []
-  for (let p = KEYS.lowest; p <= KEYS.highest; p++) {
-    const half = keyWidth(p) / 2
-    for (let b = Math.floor(keyCenter(p) - half); b <= Math.ceil(keyCenter(p) + half); b++) (out[b] ??= []).push(p)
-  }
-  return out
-})()
-
 export interface Hit {
   /** mm inside the key. */
   depth: number
@@ -212,7 +177,7 @@ export function penetration(skin: Skin, down: ReadonlyMap<number, number>, press
     const z = W[i * 3 + 2]
     if (z >= 0 || z <= -KEYS.whiteLength) continue
     const x = W[i * 3]
-    const keys = BUCKETS[Math.floor(x)]
+    const keys = keysAt(x)
     if (!keys) continue
     const part = skin.part[i]
     for (const p of keys) {
@@ -253,10 +218,12 @@ export function anglesOf(rig: HandRig, f: Finger): FingerAngles {
   const rel = (name: string) => _q.copy(rig.rest.get(name)!).invert().multiply(rig.bones.get(name)!.quaternion)
   const r = rel(spec.root)
   const dir = _d.set(0, 1, 0).applyQuaternion(r)
-  const sideSign = rig.side === 'right' ? 1 : -1
-  const spreadLocal = Math.asin(Math.max(-1, Math.min(1, -dir.x)))
-  const flex = Math.atan2(dir.z, dir.y)
-  const swing = new Quaternion().setFromAxisAngle(_x, flex).multiply(_s.setFromAxisAngle(_z, spreadLocal))
+  // + spread is towards the little finger; the thumb's frame turns the other way (ik.ts, spreadSign).
+  const sideSign = (rig.side === 'right' ? 1 : -1) * (f === 1 ? -1 : 1)
+  // The IK turns a finger as flexion about X, then spread about the metacarpal's Z.
+  const flex = Math.asin(Math.max(-1, Math.min(1, dir.z)))
+  const spreadLocal = Math.atan2(-dir.x, dir.y)
+  const swing = new Quaternion().setFromAxisAngle(_z, spreadLocal).multiply(_s.setFromAxisAngle(_x, flex))
   const twistQ = swing.invert().multiply(r)
   const twist = 2 * Math.atan2(twistQ.y, twistQ.w)
   const hinge = spec.hinge.map(([name]) => {

@@ -1,8 +1,12 @@
 import type { Score } from '../score/types'
 import { etude, type HandSize } from './cost'
-import { fingerHand } from './fingering'
+import { fingerHand, type Candidate, type FingerSource } from './fingering'
 import { BLACK_FRONT, isBlack, keyCenter, keyDrop, KEYS } from './keyboard'
 import { slicesOf, splitHands, type HandNote, type Slice } from './notes'
+import { Quaternion, Vector3 } from 'three'
+import { forearmYaw, handQuaternion } from './arm'
+import { WRIST_LIMITS } from './limits'
+import { reachMiss } from './reach'
 import { DEFAULT_PROFILE, type HandProfile } from './profile'
 import type { Finger, Side } from './rig'
 import type { WristPose } from './scene'
@@ -63,10 +67,10 @@ export interface MotionParams {
   positionSlack: number
   /** A rest this long (score ms) between notes lets the hand lift and start a new position. */
   restMs: number
-  /** Most the hand turns to fit a position, radians. */
-  maxYaw: number
   /** Wrist rise when a position plays black keys, mm (black tops are 12.7 mm higher). */
   blackRise: number
+  /** Roll of the hand towards the side that plays black keys when the other side plays white ones, radians. */
+  blackTilt: number
   /** Most the wrist drops below its posture height to reach a wide span, mm. */
   maxDrop: number
   /** How much further into the keys the hand goes when the thumb or little finger plays a black key, mm. */
@@ -94,8 +98,8 @@ export const DEFAULT_PARAMS: MotionParams = {
   maxShiftArc: 22,
   positionSlack: 30,
   restMs: 350,
-  maxYaw: 12 * deg,
   blackRise: 7,
+  blackTilt: 6 * deg,
   maxDrop: 15,
   outerBlackIn: 25,
   clearance: 2.5,
@@ -188,11 +192,19 @@ export interface HandTrack {
   knots: Knot[]
   /** Each idle fingertip in the hand's frame (see `inHand`): the posture, lifted `hover` off the keys. */
   idle: Record<Finger, Point>
+  /** The hand's pose at each position's first onset where notes of the last one are held across it (`bridgeFor`). */
+  bridges?: Array<WristPose | null>
 }
 
 export interface PerformancePlan {
   hands: Record<Side, HandTrack | null>
+  /** The finger in force for each note id: the player's, else the printed one, else the suggestion. */
   fingering: Map<string, Finger>
+  /** Each note's near-optimal fingers with their extra cost (fingering.ts), cheapest first. */
+  candidates: Map<string, Candidate[]>
+  source: Map<string, FingerSource>
+  /** Notes whose pinned finger could not be kept. */
+  conflicts: string[]
 }
 
 export interface PlanOptions {
@@ -200,25 +212,49 @@ export interface PlanOptions {
   hand?: HandSize
   profile?: HandProfile
   params?: MotionParams
+  /** Fingers the player chose, by note id. */
+  pins?: ReadonlyMap<string, Finger>
+  /**
+   * Plan the motion of the notes starting in this span of score time only (ms), for a first look at a long piece
+   * while the whole is planned: the fingering is still the whole piece's. A hand with no notes there plays the
+   * nearest one either side.
+   */
+  window?: [number, number]
 }
 
 const FINGERS: Finger[] = [1, 2, 3, 4, 5]
 
 export function planPerformance(score: Score, partIndex: number, options: PlanOptions = {}): PerformancePlan {
-  const { tempo = 1, hand = 'medium', profile = DEFAULT_PROFILE, params = DEFAULT_PARAMS } = options
+  const { tempo = 1, hand = 'medium', profile = DEFAULT_PROFILE, params = DEFAULT_PARAMS, pins, window } = options
   const rules = etude(hand)
   const split = splitHands(score, partIndex)
   const part = score.parts[partIndex]
   const fingering = new Map<string, Finger>()
+  const candidates = new Map<string, Candidate[]>()
+  const source = new Map<string, FingerSource>()
+  const conflicts: string[] = []
   const hands: Record<Side, HandTrack | null> = { left: null, right: null }
   for (const side of ['left', 'right'] as const) {
-    const notes = split[side]
+    const notes = pins?.size ? split[side].map((n) => (pins.has(n.id) ? { ...n, user: pins.get(n.id)! } : n)) : split[side]
     if (!notes.length) continue
-    for (const [id, f] of fingerHand(side, notes, rules).fingers) if (f) fingering.set(id, f)
+    const solved = fingerHand(side, notes, rules)
+    for (const [id, f] of solved.fingers) if (f) fingering.set(id, f)
+    for (const [id, list] of solved.candidates) candidates.set(id, list)
+    for (const [id, from] of solved.source) source.set(id, from)
+    conflicts.push(...solved.conflicts)
     const staves = part ? (part.staves.length === 2 ? [part.staves[side === 'right' ? 0 : 1]] : part.staves) : []
-    hands[side] = planHand(side, staves, notes, fingering, { tempo, profile, params })
+    hands[side] = planHand(side, staves, window ? within(notes, window) : notes, fingering, { tempo, profile, params })
   }
-  return { hands, fingering }
+  return { hands, fingering, candidates, source, conflicts }
+}
+
+/** The notes starting in [from, to] (ms), or else the last before and the first after. */
+function within(notes: HandNote[], [from, to]: [number, number]): HandNote[] {
+  const inside = notes.filter((n) => n.onMs >= from && n.onMs <= to)
+  if (inside.length) return inside
+  const before = notes.filter((n) => n.onMs < from).at(-1)
+  const after = notes.find((n) => n.onMs > to)
+  return [before, after].filter((n): n is HandNote => !!n)
 }
 
 /** The posture's fingertip offsets for one side (the profile is measured on the right hand). */
@@ -283,17 +319,19 @@ export function planHand(side: Side, staves: number[], notes: HandNote[], finger
   // Moves borrow time from the positions either side and the hand glides through short ones; where that
   // leaves a key out of reach at its onset, the position lends half as much (fixed passes: 1, ½, ¼, 0).
   const lend = positions.map(() => 1)
-  for (let pass = 0; pass < 5; pass++) {
+  track.bridges = positions.map((_, k) => (k ? bridgeFor(track, k) : null))
+  // Lending less from one position can make its neighbour lend more, so every pass is checked again, up to
+  // the point where the positions short of time lend nothing.
+  for (let pass = 0; ; pass++) {
     planWrist(track, lend)
-    if (pass === 4) break
     const short = new Set<number>()
     for (const c of contacts) {
       if (!lend[c.position]) continue
       const fit = strain(track, positions[c.position].wrist, c.finger, bottomOf(c))
       if (strain(track, wristAt(track, c.on), c.finger, bottomOf(c)) > Math.max(4, fit + 3)) short.add(c.position)
     }
-    if (!short.size) break
-    for (const k of short) lend[k] = pass === 3 ? 0 : lend[k] / 2
+    if (!short.size || pass === 8) break
+    for (const k of short) lend[k] = pass >= 3 ? 0 : lend[k] / 2
   }
   // A held note is let go once the hand has moved too far on to keep the finger on it (or has advanced so
   // far inward past a front white key that the finger's PIP knuckle would overhang into the black keys):
@@ -367,13 +405,19 @@ function groupPositions(slices: Slice[], fingers: Fingers, reference: Record<Fin
   const fitsStretched = (indices: number[]): boolean => {
     const played = indices.map((idx) => slices[idx])
     const w = fitWrist(played, fingers, reference, profile, params)
+    const checked = new Set<string>()
     for (const s of played) {
       const octave = thumbOctave(s, fingers)
       for (const n of s.notes) {
         const f = fingers.get(n.id)
         if (!f) continue
-        const at = octave ? octaveTouch(n.pitch, f, octave, profile, params) : nominalTouch(n.pitch, f, profile, params)
-        if (strain(hand, w, f, { x: at.x, y: at.y - keyDrop(at.z), z: at.z }) > 4.5) return false
+        // A key played again by the same finger is the same check.
+        const k = `${f}|${n.pitch}|${octave}`
+        if (checked.has(k)) continue
+        checked.add(k)
+        const at = octave ? octaveTouch(n.pitch, f, octave, profile, params) : nominalTouch(n.pitch, f, profile, params, sideOf(reference))
+        // Reach is the finger's own solve (reach.ts), good to about 2 mm for the thumb against the model.
+        if (strain(hand, w, f, { x: at.x, y: at.y - keyDrop(at.z), z: at.z }) > 2) return false
       }
     }
     return true
@@ -408,7 +452,10 @@ function groupPositions(slices: Slice[], fingers: Fingers, reference: Record<Fin
     if (current.length) {
       if (rested || changesDepth || spread || !inOrder(nkeys)) {
         split = true
-      } else if (nhi - nlo > params.positionSlack) {
+      } else if (nhi - nlo <= params.positionSlack) {
+        // Close together, but one wrist must still reach them all (two chords a step apart may not share one).
+        split = !fitsStretched([...current, i])
+      } else {
         // Beyond relaxed slack: still keep in one stationary position (e.g. broken octaves / arpeggios)
         // if every finger stays on its own key zone (no whole-hand shift) and one wrist reaches all keys.
         const maxFingerDrift = Math.max(...[...nkeys.values()].map(([a, b]) => b - a))
@@ -443,10 +490,18 @@ export function turn(x: number, z: number, yaw: number): { x: number; z: number 
   return { x: x * c - z * s, z: x * s + z * c }
 }
 
-/** The default touch point of a key for a finger, before the hand is placed. */
-function nominalTouch(pitch: number, f: Finger, profile: HandProfile, params: MotionParams): Point {
+/** +1 for a right hand's reference posture, -1 for a left hand's. */
+const sideOf = (reference: Record<Finger, { x: number }>) => (reference[5].x > reference[1].x ? 1 : -1)
+
+/**
+ * The default touch point of a key for a finger, before the hand is placed. The thumb meets a key with the
+ * radial side of its pad (its lowest point there), so its contact sits that far off the key's middle, towards
+ * the thumb's own side, and the breadth of the thumb lies over its key rather than over the next one.
+ */
+function nominalTouch(pitch: number, f: Finger, profile: HandProfile, params: MotionParams, sign = 1): Point {
   const black = isBlack(pitch)
-  return { x: keyCenter(pitch), y: black ? KEYS.blackHeight : 0, z: black ? BLACK_FRONT - params.blackContact : -profile.whiteDepth[f] }
+  const x = keyCenter(pitch) + (f === 1 ? sign * profile.thumbShift : 0)
+  return { x, y: black ? KEYS.blackHeight : 0, z: black ? BLACK_FRONT - params.blackContact : -profile.whiteDepth[f] }
 }
 
 function thumbOctave(slice: Slice, fingers: Fingers): number | undefined {
@@ -491,7 +546,7 @@ function whiteGap(pitch: number): [number, number] {
  * between them, midway between them, so the fingertip touches neither.
  */
 function touchPoint(pitch: number, f: Finger, wrist: WristPose, reference: Record<Finger, { x: number; z: number }>, profile: HandProfile, params: MotionParams): Point {
-  const p = nominalTouch(pitch, f, profile, params)
+  const p = nominalTouch(pitch, f, profile, params, sideOf(reference))
   const r = turn(reference[f].x, reference[f].z, wrist.yaw)
   // A black key too where the finger falls, from near its front to 30 mm along it: a hand moved in among
   // the black keys plays them further along rather than hooking its fingers back to their fronts.
@@ -516,6 +571,7 @@ function touchPoint(pitch: number, f: Finger, wrist: WristPose, reference: Recor
   return sCand > sNom + 1.5 ? p : cand
 }
 
+
 /** Weights of the fingers in the wrist fit: how little each one gives laterally from its posture. */
 const STIFFNESS: Record<Finger, number> = { 1: 1, 2: 1.6, 3: 2, 4: 1.8, 5: 1.4 }
 
@@ -529,31 +585,75 @@ function sideways(profile: HandProfile, f: Finger, dist: number): number {
 }
 
 /**
- * How far (mm) a point is out of a finger's comfortable reach from a wrist pose: beyond the finger's reach,
- * so near the knuckle that the finger would fold up over it, or so far to the side that the finger would
- * have to spread more than its knuckle allows.
+ * How far (mm) a point is out of a finger's reach from a wrist pose: what the finger's joint ranges leave
+ * between its contact and the point when it is solved exactly as the animation solves it (reach.ts).
  */
-export function strain(track: Pick<HandTrack, 'profile' | 'reference' | 'side'>, w: WristPose, f: Finger, target: Point): number {
-  const { profile, reference } = track
-  const side = track.side === 'right' ? 1 : -1
-  const root = profile.root[f]
-  const rr = turn(side * root.x, root.z, w.yaw)
-  const dx = target.x - (w.x + rr.x)
-  const dz = target.z - (w.z + rr.z)
-  const dy = target.y - (w.y + root.y)
-  const dist = Math.hypot(dx, dy, dz)
-  const over = Math.max(0, dist - profile.reach[f] * (f === 1 ? 0.97 : 0.94)) + Math.max(0, profile.fold[f] * 1.15 + 6 - dist)
-  // Sideways from the finger's line in the posture (+ towards the little finger), against how far the
-  // knuckle swings the tip that way at this distance (see `comfortable`).
-  const ref = turn(reference[f].x - side * root.x, reference[f].z - root.z, w.yaw)
-  const n = Math.hypot(ref.x, ref.z)
-  const lat = (side * (ref.x * dz - ref.z * dx)) / n
-  const cap = sideways(profile, f, dist) * Math.sin(lat > 0 ? profile.spread[f][1] : profile.spread[f][0])
-  return Math.hypot(over, Math.max(0, Math.abs(lat) - cap))
+export function strain(track: Pick<HandTrack, 'profile' | 'side'>, w: WristPose, f: Finger, target: Point): number {
+  toProfile(track, w, target, _hp)
+  return reachMiss(track.profile.chains[f], _hp.x, _hp.y, _hp.z)
 }
+
+const _hp = new Vector3()
+const _turn = new Quaternion()
+const _meas = new Quaternion()
+
+/**
+ * A point (keyboard frame) in the frame the profile was measured in (profile.ts: the right hand, wrist at the
+ * origin, square to the keys at the posture's pitch), for a wrist pose with its turn, pitch and roll.
+ */
+function toProfile(track: Pick<HandTrack, 'profile' | 'side'>, w: WristPose, p: Point, out: Vector3): Vector3 {
+  handQuaternion(track.side, w, _turn).invert()
+  handQuaternion(track.side, { x: 0, y: 0, z: 0, yaw: 0, pitch: track.profile.pitch, roll: 0 }, _meas)
+  out.set(p.x - w.x, p.y - w.y, p.z - w.z).applyQuaternion(_turn).applyQuaternion(_meas)
+  if (track.side === 'left') out.x = -out.x
+  return out
+}
+
 
 /** Weighted least-squares wrist placement (x, z, yaw) for the keys of one position. */
 export function fitWrist(played: Slice[], fingers: Fingers, reference: Record<Finger, { x: number; z: number }>, profile: HandProfile, params: MotionParams): WristPose {
+  // The fit depends only on which keys each finger plays (and any thumb octave): the same group again (a
+  // position growing note by note, a repeated passage, the same piece at another tempo) is the same fit.
+  const parts: string[] = []
+  for (const s of played) {
+    const octave = thumbOctave(s, fingers)
+    for (const n of s.notes) {
+      const f = fingers.get(n.id)
+      if (f) parts.push(`${n.pitch}:${f}:${octave ?? ''}`)
+    }
+  }
+  const memo = fitMemo(profile, params)
+  const key = `${sideOf(reference)}|${parts.sort().join()}`
+  const known = memo.get(key)
+  if (known) return { ...known }
+  const fitted = fitWristNow(played, fingers, reference, profile, params)
+  if (memo.size >= FIT_MEMO) memo.clear()
+  memo.set(key, { ...fitted })
+  return fitted
+}
+
+/** Wrist fits remembered, per hand profile and parameters (by content: each plan gets its own copy of them). */
+const fitMemos = new Map<string, Map<string, WristPose>>()
+const FIT_MEMO = 50000
+const printed = new WeakMap<object, string>()
+const print = (o: object) => {
+  let s = printed.get(o)
+  if (s === undefined) printed.set(o, (s = JSON.stringify(o)))
+  return s
+}
+
+function fitMemo(profile: HandProfile, params: MotionParams): Map<string, WristPose> {
+  const key = print(profile) + print(params)
+  let memo = fitMemos.get(key)
+  if (!memo) {
+    // A few hand sizes at most: forget the oldest.
+    if (fitMemos.size >= 4) fitMemos.delete(fitMemos.keys().next().value!)
+    fitMemos.set(key, (memo = new Map()))
+  }
+  return memo
+}
+
+function fitWristNow(played: Slice[], fingers: Fingers, reference: Record<Finger, { x: number; z: number }>, profile: HandProfile, params: MotionParams): WristPose {
   const src: Array<{ x: number; z: number; w: number; f: Finger; outer: boolean }> = []
   const dst: Array<{ x: number; y: number; z: number }> = []
   let black = 0
@@ -564,7 +664,7 @@ export function fitWrist(played: Slice[], fingers: Fingers, reference: Record<Fi
     for (const n of slice.notes) {
       const f = fingers.get(n.id)
       if (!f) continue
-      const at = octave ? octaveTouch(n.pitch, f, octave, profile, params) : nominalTouch(n.pitch, f, profile, params)
+      const at = octave ? octaveTouch(n.pitch, f, octave, profile, params) : nominalTouch(n.pitch, f, profile, params, sideOf(reference))
       // Stiffer fingers decide where the hand sits; the thumb, which abducts furthest, gives most in a
       // stretch, so an octave is spread between thumb and little finger by what each can do.
       src.push({ ...reference[f], w: STIFFNESS[f], f, outer: octave !== undefined && f !== 1 })
@@ -586,26 +686,57 @@ export function fitWrist(played: Slice[], fingers: Fingers, reference: Record<Fi
   ms.z /= W
   md.x /= W
   md.z /= W
-  // 2D Procrustes: the turn that best maps the posture onto the keys, damped and limited.
+  // 2D Procrustes: the turn that best lays the posture's fingertips along the keys they play. How far into its
+  // key each finger plays (black keys further in) is the finger's to reach by curling or reaching, not a turn of
+  // the hand (Ortmann: knuckles parallel to the keyboard), so each target keeps its posture depth here.
   let dot = 0
   let cross = 0
   src.forEach((p, i) => {
     const a = { x: p.x - ms.x, z: p.z - ms.z }
-    const b = { x: dst[i].x - md.x, z: dst[i].z - md.z }
+    const b = { x: dst[i].x - md.x, z: p.z - ms.z }
     dot += p.w * (a.x * b.x + a.z * b.z)
     cross += p.w * (a.x * b.z - a.z * b.x)
   })
   const raw = dot || cross ? Math.atan2(cross, dot) : 0
-  const yawLimit = hasOctave ? Math.min(params.maxYaw, 10 * deg) : params.maxYaw * 2
-  const yaw = Math.max(-yawLimit / 2, Math.min(yawLimit / 2, raw * 0.5))
+  // The hand's turn is the one that lays its fingers on their keys (Zhu et al. 2013: the wrist's yaw follows
+  // where the fingers land, not the forearm), so a hand on a line of keys stays square to them (Ortmann 1929:
+  // knuckles parallel to the keyboard), and the wrist's deviation from the forearm is what is left over, within
+  // its range (limits.ts). The public SKY-Piano samples agree: hands within a few degrees of square, forearms
+  // about 30° inward.
+  const hs = sideOf(reference)
+  const sideName: Side = hs > 0 ? 'right' : 'left'
+  // The forearm's turn depends on the wrist's height too (the elbow keeps the forearm level), as in `wristAt`.
+  const fore = (x: number, z: number, y = profile.wristHeight) => forearmYaw(sideName, profile.spec, x, y, z)
+  const [devLo, devHi] = WRIST_LIMITS.deviation.hard
+  /** The hand's yaw for a deviation (degrees, + ulnar) from the forearm with the wrist at (x, z). */
+  const yawFor = (dev: number, x: number, z: number) => fore(x, z) + hs * dev * deg
+  const devOf = (w: WristPose) => (hs * (w.yaw - fore(w.x, w.z, w.y))) / deg
+  const r0 = turn(ms.x, ms.z, raw)
+  const dev0 = Math.max(devLo, Math.min(devHi, hs * (raw - fore(md.x - r0.x, md.z - r0.z)) / deg))
+  const yaw = yawFor(dev0, md.x - r0.x, md.z - r0.z)
   const r = turn(ms.x, ms.z, yaw)
+  // Tilt to the keys: black keys stand 12.7 mm higher, so when only one side of the hand plays them, that
+  // side rises: the little-finger side for 4 or 5 on black with the thumb on white (a slight pronation),
+  // the thumb's side the other way (piano-biomech notes §8; 5–8° over a hand's breadth).
+  let radial = 0
+  let ulnar = 0
+  for (const slice of played) {
+    for (const n of slice.notes) {
+      const f = fingers.get(n.id)
+      if (!f) continue
+      const b = isBlack(n.pitch) ? 1 : -1
+      if (f <= 2) radial += b
+      else if (f >= 4) ulnar += b
+    }
+  }
+  const tilt = radial < 0 && ulnar > 0 ? -params.blackTilt : radial > 0 && ulnar < 0 ? params.blackTilt : 0
   const wrist: WristPose = {
     x: md.x - r.x,
     y: profile.wristHeight + (black / Math.max(1, dst.length)) * params.blackRise,
     z: md.z - r.z,
     yaw,
     pitch: profile.pitch,
-    roll: 0,
+    roll: tilt,
   }
   // Reach: the fit centres the hand, but a finger may still be out of reach or need more spread than its
   // knuckle allows (an octave asks a lot of the thumb, whose root is near the wrist, and of the short
@@ -622,22 +753,38 @@ export function fitWrist(played: Slice[], fingers: Fingers, reference: Record<Fi
   const fit = { ...wrist }
   const hand = { profile, reference, side: (reference[5].x > reference[1].x ? 'right' : 'left') as Side }
   const sign = hand.side === 'right' ? 1 : -1
+  // A finger on the same key twice (a repeated note) counts twice, but is solved once.
+  const distinct = new Map<string, { i: number; n: number }>()
+  dst.forEach((t, i) => {
+    const k = `${src[i].f}|${src[i].outer}|${t.x}|${t.y}|${t.z}`
+    const seen = distinct.get(k)
+    if (seen) seen.n++
+    else distinct.set(k, { i, n: 1 })
+  })
+  const once = [...distinct.values()]
   const cost = (w: WristPose) => {
     let c = 0
-    dst.forEach((target, i) => {
+    for (const { i, n } of once) {
+      const target = dst[i]
       const { f, outer } = src[i]
-      c += strain(hand, w, f, target) ** 2
+      c += n * strain(hand, w, f, target) ** 2
       if (outer) {
         // Bring the whole hand out from a black-key octave so the outside finger can point forward.
         const root = profile.root[f]
         const knuckleZ = w.z + turn(sign * root.x, root.z, w.yaw).z
-        c += Math.max(0, target.z + 7 - knuckleZ) ** 2
+        c += n * Math.max(0, target.z + 7 - knuckleZ) ** 2
       }
-    })
+    }
     const dyaw = (w.yaw - fit.yaw) * 160
     return c + 0.02 * ((w.x - fit.x) ** 2 + (w.z - fit.z) ** 2 + 4 * (w.y - fit.y) ** 2 + dyaw * dyaw)
   }
-  const allowed = (w: WristPose) => w.y >= fit.y - params.maxDrop && w.y <= fit.y && Math.abs(w.yaw) <= yawLimit
+  // The wrist may drop for a wide span (Zhu et al. 2013) or rise to reach in among the black keys (Taubman: higher
+  // for big chords); reach itself bounds how high.
+  const allowed = (w: WristPose) => {
+    if (w.y < fit.y - params.maxDrop) return false
+    const dev = devOf(w)
+    return dev >= devLo && dev <= devHi
+  }
   const descend = (from: WristPose, steps: number[]) => {
     const at = { ...from }
     let best = cost(at)
@@ -661,35 +808,153 @@ export function fitWrist(played: Slice[], fingers: Fingers, reference: Record<Fi
     }
     return { at, best }
   }
-  const worst = (w: WristPose) => Math.max(...dst.map((target, i) => strain(hand, w, src[i].f, target)))
+  const worst = (w: WristPose) => Math.max(...once.map(({ i }) => strain(hand, w, src[i].f, dst[i])))
   let { at, best } = descend(wrist, [16, 8, 4, 2, 1])
   // A descent along the axes can stall in a stretch it could leave by moving two ways at once (a black-key
-  // triad with the thumb wants the hand both further in and turned): then a fixed coarse grid around the
-  // fit, and a descent from the best of it.
+  // triad with the thumb wants the hand both further in and turned): then damped least squares on the same
+  // cost, moving all four at once, from where the descent stopped and from further in among the black keys.
   if (worst(at) > 2) {
-    let start = at
-    let low = best
-    for (let dx = -32; dx <= 32; dx += 8) {
-      for (let dz = -64; dz <= 16; dz += 8) {
-        for (let dy = -params.maxDrop; dy <= 0; dy += params.maxDrop / 4) {
-          for (let a = -8; a <= 8; a++) {
-            const trial = { ...fit, x: fit.x + dx, z: fit.z + dz, y: fit.y + dy, yaw: (a / 8) * yawLimit }
-            const c = cost(trial)
-            if (c < low - 1e-9) {
-              low = c
-              start = trial
-            }
-          }
-        }
-      }
+    for (const start of [at, { ...fit, z: fit.z - 32 }, { ...fit, z: fit.z - 32, y: fit.y + params.maxDrop / 2 }]) {
+      const refined = leastSquares(start, cost, allowed)
+      if (refined.best < best) ({ at, best } = refined)
     }
-    const refined = descend(start, [4, 2, 1])
-    if (refined.best < best) ({ at, best } = refined)
   }
   return at
 }
 
+/**
+ * A damped Newton descent of the wrist fit's cost over x, z, height and turn together (the turn scaled to mm at
+ * 100 mm): gradient and per-axis curvature by central differences, the damping grown when a step fails and
+ * shrunk when one succeeds (as Levenberg–Marquardt does). Stays where `allowed`.
+ */
+function leastSquares(start: WristPose, cost: (w: WristPose) => number, allowed: (w: WristPose) => boolean): { at: WristPose; best: number } {
+  const keys = ['x', 'z', 'y', 'yaw'] as const
+  const unit = [1, 1, 1, 0.01]
+  let at = { ...start }
+  if (!allowed(at)) return { at, best: Infinity }
+  let best = cost(at)
+  let lambda = 1
+  const h = 0.25
+  for (let iter = 0; iter < 30 && best > 1e-6; iter++) {
+    // Gradient and a diagonal curvature estimate by central differences.
+    const g = [0, 0, 0, 0]
+    const H = [0, 0, 0, 0]
+    for (let j = 0; j < 4; j++) {
+      const up = { ...at, [keys[j]]: at[keys[j]] + h * unit[j] }
+      const dn = { ...at, [keys[j]]: at[keys[j]] - h * unit[j] }
+      const cu = allowed(up) ? cost(up) : best
+      const cd = allowed(dn) ? cost(dn) : best
+      g[j] = (cu - cd) / (2 * h)
+      H[j] = Math.max(1e-3, (cu - 2 * best + cd) / (h * h))
+    }
+    let moved = false
+    for (let tries = 0; tries < 6; tries++) {
+      const trial = { ...at }
+      for (let j = 0; j < 4; j++) trial[keys[j]] -= (g[j] / (H[j] * (1 + lambda))) * unit[j]
+      if (allowed(trial)) {
+        const c = cost(trial)
+        if (c < best - 1e-9) {
+          at = trial
+          best = c
+          lambda = Math.max(1e-3, lambda / 3)
+          moved = true
+          break
+        }
+      }
+      lambda *= 4
+    }
+    if (!moved) break
+  }
+  return { at, best }
+}
+
 // ── The wrist path ───────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Legato across a change of position (a finger crossing over the thumb, the thumb passing under): where notes
+ * of the last position are still held at the first onset of position `k`, the hand's pose at that onset is the
+ * least move from the last position's pose that brings the new notes into reach and keeps the held ones in
+ * reach. In the public SKY-Piano samples the hand has slid only about 25 mm by the note that crosses over the
+ * thumb, and the thumb stays on its key until then. Null when there is nothing held, or the held notes cannot
+ * stay (they are let go as the hand moves on, as before).
+ */
+function bridgeFor(track: HandTrack, k: number): WristPose | null {
+  const { positions, contacts, profile, params } = track
+  const t = positions[k].from
+  const hold = contacts.filter((c) => c.position === k - 1 && c.on < t && c.off >= t)
+  const play = contacts.filter((c) => c.position === k && c.on === t)
+  if (!hold.length || !play.length) return null
+  const from = positions[k - 1].wrist
+  const to = positions[k].wrist
+  const all = [...play, ...hold]
+  // A note that starts the crossing may be played further into its key than the square position would (the thumb
+  // passing under plays in under the hand): white keys anywhere on their wide front part. Held notes stay put.
+  const depths = new Map(play.map((c) => {
+    const zs = [c.at.z]
+    if (!isBlack(c.pitch)) for (const dz of [-8, -16, -24, -32]) if (c.at.z + dz >= WHITE_FRONT) zs.push(c.at.z + dz)
+    return [c, zs] as const
+  }))
+  const reachOf = (w: WristPose, c: Contact): [number, number] => {
+    const zs = depths.get(c)
+    if (!zs) return [strain(track, w, c.finger, bottomOf(c)), c.at.z]
+    let best: [number, number] = [Infinity, c.at.z]
+    for (const z of zs) {
+      const s = strain(track, w, c.finger, { x: c.at.x, y: c.at.y - keyDrop(z), z })
+      if (s < best[0]) best = [s, z]
+    }
+    return best
+  }
+  const hs = track.side === 'right' ? 1 : -1
+  const [devLo, devHi] = WRIST_LIMITS.deviation.hard
+  const ok = (w: WristPose) => {
+    const dev = (hs * (w.yaw - forearmYaw(track.side, profile.spec, w.x, w.y, w.z))) / deg
+    return dev >= devLo && dev <= devHi && w.y >= Math.min(from.y, to.y) - params.maxDrop && w.y <= Math.max(from.y, to.y)
+  }
+  // Reach first; the move itself only breaks ties (a 30 mm move weighs as much as 1 mm of reach).
+  const cost = (w: WristPose) => {
+    let c = 0
+    for (const n of all) c += reachOf(w, n)[0] ** 2
+    const turned = (w.yaw - from.yaw) * 100
+    return c + 1e-3 * ((w.x - from.x) ** 2 + (w.z - from.z) ** 2 + (w.y - from.y) ** 2 + turned * turned)
+  }
+  const descend = (start: WristPose) => {
+    const at = { ...start }
+    let best = cost(at)
+    for (const step of [16, 8, 4, 2, 1, 0.5]) {
+      for (let pass = 0; pass < 8; pass++) {
+        let moved = false
+        for (const [key, s] of [['x', 1], ['z', 1], ['y', 1], ['yaw', Math.PI / 360]] as const) {
+          for (const sign of [1, -1]) {
+            const trial = { ...at, [key]: at[key] + sign * step * s }
+            if (!ok(trial)) continue
+            const c = cost(trial)
+            if (c < best - 1e-9) {
+              best = c
+              Object.assign(at, trial)
+              moved = true
+            }
+          }
+        }
+        if (!moved) break
+      }
+    }
+    return { at, best }
+  }
+  const half: WristPose = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2, z: (from.z + to.z) / 2, yaw: (from.yaw + to.yaw) / 2, pitch: from.pitch, roll: from.roll }
+  const a = descend(from)
+  const b = ok(half) ? descend(half) : a
+  const at = b.best < a.best ? b.at : a.at
+  // Reach is good to about 2 mm for the thumb (reach.ts against the model).
+  if (Math.max(...all.map((n) => reachOf(at, n)[0])) > 2) return null
+  for (const c of play) {
+    const z = reachOf(at, c)[1]
+    if (z === c.at.z) continue
+    c.at = { ...c.at, z }
+    c.drop = keyDrop(z)
+    c.between = !isBlack(c.pitch) && z < WHITE_FRONT
+  }
+  return at
+}
 
 const POSE = ['x', 'y', 'z', 'yaw', 'pitch', 'roll'] as const
 const poseOf = (w: WristPose) => POSE.map((k) => w[k])
@@ -736,6 +1001,15 @@ function planWrist(track: HandTrack, lend: readonly number[]): void {
   positions.forEach((p, k) => {
     const d = dwell[k]
     const pose = poseOf(p.wrist)
+    const bridge = track.bridges?.[k] ?? null
+    if (bridge) {
+      // At the bridge for the first onset, then in the position's own pose by its next onset (if any).
+      knots.push({ t: p.from, p: poseOf(bridge), v: [], arc: 0, k })
+      const next = track.contacts.reduce((m, c) => (c.position === k && c.on > p.from ? Math.min(m, c.on) : m), Infinity)
+      if (next === Infinity) return
+      d.a = Math.max(next - lead, (p.from + next) / 2)
+      if (d.b < d.a) d.b = d.a
+    }
     if (d.b - d.a < params.glideMs * tempo && lend[k] === 1) knots.push({ t: (d.a + d.b) / 2, p: pose, v: [], arc: 0, k })
     else {
       knots.push({ t: d.a, p: pose, v: zero(), arc: 0, k })
@@ -807,8 +1081,22 @@ function lastAtOrBefore<T>(list: T[], t: number, key: (x: T) => number): number 
   return ans
 }
 
-/** Wrist pose at score time t. */
+/**
+ * Wrist pose at score time t. Between positions the hand's turn is eased from one to the next while the forearm's
+ * turn changes with where the wrist is, so the turn is kept within the wrist's range of deviation from the forearm
+ * at every moment (the arm would otherwise hold the hand at the limit, turned other than planned).
+ */
 export function wristAt(track: HandTrack, t: number): WristPose {
+  const w = pathAt(track, t)
+  const hs = track.side === 'right' ? 1 : -1
+  const fore = forearmYaw(track.side, track.profile.spec, w.x, w.y, w.z)
+  const [lo, hi] = WRIST_LIMITS.deviation.hard
+  const dev = (hs * (w.yaw - fore)) / deg
+  if (dev < lo || dev > hi) w.yaw = fore + hs * Math.max(lo, Math.min(hi, dev)) * deg
+  return w
+}
+
+function pathAt(track: HandTrack, t: number): WristPose {
   const { knots, positions } = track
   if (!knots.length) return positions.length ? { ...positions[0].wrist } : { x: keyCenter(60), y: track.profile.wristHeight, z: 100, yaw: 0, pitch: track.profile.pitch, roll: 0 }
   const i = lastAtOrBefore(knots, t, (n) => n.t)

@@ -2,9 +2,20 @@ import { useEffect, useRef } from 'react'
 import { handOf } from '../score/build'
 import { pitchClassName } from '../score/pitch'
 import type { Session } from '../session'
+import { KeyboardToggles } from './Layout'
 import { attachNotePointer } from './notePointer'
 
 const BLACK = new Set([1, 3, 6, 8, 10])
+/** A colour (#rrggbb or rgb/rgba) at another opacity. */
+function rgba(color: string, a: number): string {
+  if (color.startsWith('#')) {
+    const n = parseInt(color.slice(1, 7), 16)
+    return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`
+  }
+  const [r, g, b] = color.replace(/[^\d.,]/g, '').split(',')
+  return `rgba(${r}, ${g}, ${b}, ${a})`
+}
+
 const COLORS = {
   right: '#5b8def',
   left: '#b07cf7',
@@ -20,7 +31,8 @@ const COLORS = {
  * Falling notes onto a keyboard. Time runs downwards; the line above the keys is "now".
  * With keysOnly it is just the keyboard: what you press, and the next keys if asked for.
  * Practising one hand of a two-staff part leaves the other hand's notes out of the roll. Click or tap a key,
- * or a falling note, to play it.
+ * or a falling note, to play it. With key lanes on, each key has a lane up the roll, lit as the key is (the note
+ * sounding on it, the next note, what is held), fading towards the top.
  */
 export function RollView({ session, keysOnly = false }: { session: Session; keysOnly?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -101,6 +113,19 @@ export function RollView({ session, keysOnly = false }: { session: Session; keys
       const hands = session.prefs.hands
       const hidden = !keysOnly && part?.staves.length === 2 && hands !== 'both' ? part.staves[hands === 'right' ? 1 : 0] : -1
       const names = !keysOnly && session.prefs.noteNames
+      const noteColor = (n: (typeof score.notes)[number]): string => {
+        const result = engine.results.get(n.id)
+        if (result === 'good') return COLORS.good
+        if (result === 'missed') return COLORS.missed
+        if (result) return COLORS.close
+        return mine.has(n.staff) ? COLORS[handOf(score, n.staff) ?? 'single'] : COLORS.other
+      }
+      const heldColor = (j: string) => (j === 'match' ? COLORS.good : j === 'wrong' ? COLORS.missed : '#94a3b8')
+      // Next keys: always with the targets setting, otherwise only as a hint once the player is stuck.
+      const expected = new Map<number, string>()
+      const hinting = !session.prefs.targets
+      const shown = hinting ? engine.hint() : (step?.notes ?? []).filter((n) => !engine.results.has(n.id))
+      for (const n of shown) expected.set(n.pitch, hinting ? COLORS.hint : COLORS[handOf(score, n.staff) ?? 'single'])
 
       // Beat lines: faint on each beat, stronger on the downbeat.
       for (const b of score.beats) {
@@ -127,6 +152,29 @@ export function RollView({ session, keysOnly = false }: { session: Session; keys
       ctx.fillStyle = 'rgba(255,255,255,0.035)'
       for (const p of whites) if (p % 12 === 0) ctx.fillRect(keyRect(p)[0], 0, 1, area)
 
+      // The keys' lanes: lit as the keys are (a note sounding on it, then the next note, then what is held), fading
+      // towards the top; the black keys' lanes dark over the white keys'.
+      if (!keysOnly && session.prefs.keyLanes) {
+        const lit = new Map<number, string>()
+        for (const n of score.notes) {
+          if (n.onMs > pos) break
+          if (n.onMs + n.durMs > pos && n.staff !== hidden) lit.set(n.pitch, noteColor(n))
+        }
+        for (const [p, color] of expected) if (!session.held.has(p)) lit.set(p, color)
+        for (const [p, j] of session.held) lit.set(p, heldColor(j))
+        const strip = (p: number, color: string, alpha: number) => {
+          const [x, w] = keyRect(p)
+          const fade = ctx.createLinearGradient(0, 0, 0, area)
+          fade.addColorStop(0, rgba(color, 0))
+          fade.addColorStop(0.55, rgba(color, alpha * 0.55))
+          fade.addColorStop(1, rgba(color, alpha))
+          ctx.fillStyle = fade
+          ctx.fillRect(x + 0.5, 0, w - 1, area)
+        }
+        for (const p of whites) strip(p, lit.get(p) ?? '#d1dbef', lit.has(p) ? 0.7 : 0.2)
+        for (let p = lo; p <= hi; p++) if (BLACK.has(p % 12)) strip(p, lit.get(p) ?? '#000000', lit.has(p) ? 0.7 : 0.55)
+      }
+
       for (const n of score.notes) {
         if (n.onMs > pos + ahead) break
         if (keysOnly) {
@@ -144,13 +192,7 @@ export function RollView({ session, keysOnly = false }: { session: Session; keys
         const top = Math.max(0, yOff)
         const bottom = Math.min(area, yOn)
         if (bottom <= top) continue
-        const result = engine.results.get(n.id)
-        const hand = handOf(score, n.staff)
-        let color = isMine ? COLORS[hand ?? 'single'] : COLORS.other
-        if (result === 'good') color = COLORS.good
-        else if (result === 'missed') color = COLORS.missed
-        else if (result) color = COLORS.close
-        ctx.fillStyle = color
+        ctx.fillStyle = noteColor(n)
         ctx.beginPath()
         ctx.roundRect(x + 1.5, top, Math.max(w - 3, 2), Math.max(bottom - top, 3), Math.min(5, w / 3))
         ctx.fill()
@@ -178,17 +220,10 @@ export function RollView({ session, keysOnly = false }: { session: Session; keys
       // Keys
       const keyColor = (p: number): string | null => {
         const j = session.held.get(p)
-        if (j === 'match') return COLORS.good
-        if (j === 'wrong') return COLORS.missed
-        if (j === 'ignored') return '#94a3b8'
+        if (j) return heldColor(j)
         if (sounding.has(p)) return BLACK.has(p % 12) ? '#64748b' : '#cbd5e1'
         return null
       }
-      // Next keys: always with the targets setting, otherwise only as a hint once the player is stuck.
-      const expected = new Map<number, string>()
-      const hinting = !session.prefs.targets
-      const shown = hinting ? engine.hint() : (step?.notes ?? []).filter((n) => !engine.results.has(n.id))
-      for (const n of shown) expected.set(n.pitch, hinting ? COLORS.hint : COLORS[handOf(score, n.staff) ?? 'single'])
       const pulse = hinting ? 0.7 + 0.3 * Math.sin(performance.now() / 160) : 1
 
       const hintFill = (p: number, black: boolean) => (expected.has(p) && hinting ? (black ? '#8a5a0a' : '#fde7b0') : null)
@@ -231,4 +266,16 @@ export function RollView({ session, keysOnly = false }: { session: Session; keys
   }, [session, keysOnly])
 
   return <canvas className={`roll ${keysOnly ? 'keys-only' : ''}`} ref={canvasRef} style={{ touchAction: 'none' }} />
+}
+
+/** The flat keyboard as a pane: falling notes over it in the roll (or when switched on under the staff), with its switches. */
+export function RollPane({ session, roll }: { session: Session; roll: boolean }) {
+  return (
+    <div className="roll-pane">
+      <RollView session={session} keysOnly={!roll && !session.prefs.falling} />
+      <div className="view3d-tools" role="toolbar" aria-label="Keyboard">
+        <KeyboardToggles session={session} roll={roll} three={false} />
+      </div>
+    </div>
+  )
 }

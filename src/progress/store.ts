@@ -29,6 +29,8 @@ export interface PieceSettings {
   hands?: string
   partIndex?: number
   loop?: { from: number; to: number } | null
+  /** Semitones up (+) or down (−) from the written key. */
+  transpose?: number
 }
 
 export interface PieceProgress {

@@ -2,10 +2,9 @@ import { useEffect, useRef } from 'react'
 import { GRAND_SIZE } from '../audio/synth'
 import { barShort } from '../score/types'
 import type { Prefs, Session } from '../session'
-import { CloseIcon, LoopIcon, MetronomeIcon } from './icons'
+import { CloseIcon, KeysIcon, LoopIcon, MetronomeIcon, SpeedUpIcon } from './icons'
 import { BackupSection } from './Backup'
-import { StaffThemePicker, ViewPicker, ZoomControl } from './Layout'
-import { lowerPaneOf, PANE_NAMES } from './layoutPrefs'
+import { StaffThemePicker, ViewPicker } from './Layout'
 import { SKIN_TONES } from './skin'
 import { Popover } from './Popover'
 
@@ -74,9 +73,20 @@ export function TempoControl({ session }: { session: Session }) {
 export function MetronomeToggle({ session }: { session: Session }) {
   const on = session.prefs.metronome
   return (
-    <button className={`chip ${on ? 'on' : ''}`} onClick={() => session.setPrefs({ metronome: !on })} title="Metronome (M)" aria-pressed={on}>
+    <button className={`chip square ${on ? 'on' : ''}`} onClick={() => session.setPrefs({ metronome: !on })} title="Metronome (M)" aria-pressed={on}>
       <MetronomeIcon />
       <BeatLight session={session} />
+    </button>
+  )
+}
+
+/** The keyboard under the staff, on or off (in the toolbar, where it takes nothing from the page). */
+export function KeyboardToggle({ session }: { session: Session }) {
+  const on = session.prefs.keyboard
+  return (
+    <button className={`chip square ${on ? 'on' : ''}`} onClick={() => session.setPrefs({ keyboard: !on })} aria-pressed={on} aria-label="Keyboard"
+      title="A keyboard under the staff; its own switches add falling notes and hands">
+      <KeysIcon />
     </button>
   )
 }
@@ -141,8 +151,13 @@ export function LoopChip({ session }: { session: Session }) {
     <span className={`chip loop-chip ${loopOn ? 'on' : ''}`}>
       <button onClick={() => session.toggleLoop()} title={loopOn ? 'Stop looping (\\)' : 'Loop these bars (\\)'} aria-pressed={loopOn}>
         <LoopIcon /> {name(loop.from, loop.to)}
-        {loopOn && session.prefs.coach && session.prefs.mode !== 'listen' && <i className="coach-dot" title="Speeds up after clean passes" />}
       </button>
+      {session.prefs.mode !== 'listen' && (
+        <button className="coach" onClick={() => session.setPrefs({ coach: !session.prefs.coach })} aria-pressed={session.prefs.coach} aria-label="Speed up as I get it"
+          title={session.prefs.coach ? 'Speeding up as you get it: +5% after each clean pass, up to full tempo' : 'Speed up as I get it: +5% after each clean pass, up to full tempo'}>
+          <SpeedUpIcon />
+        </button>
+      )}
       <button className="x" onClick={() => session.clearLoop()} title="Clear the loop" aria-label="Clear the loop">
         <CloseIcon />
       </button>
@@ -150,13 +165,19 @@ export function LoopChip({ session }: { session: Session }) {
   )
 }
 
+/** How far a piece is transposed, in words. */
+function transposeLabel(n: number): string {
+  if (!n) return 'As written'
+  return `${n > 0 ? 'Up' : 'Down'} ${Math.abs(n)} semitone${Math.abs(n) === 1 ? '' : 's'}`
+}
+
 export function SettingsPanel({ session, onCalibrate }: { session: Session; onCalibrate: () => void }) {
   const soundFont = useRef<HTMLInputElement>(null)
   const { prefs, input } = session
   const set = (patch: Partial<Prefs>) => session.setPrefs(patch)
-  const rollView = prefs.view === 'both' || prefs.view === 'roll'
-  const roll3d = rollView && prefs.drawing === '3d'
-  const hands3d = prefs.view === 'hands' || (roll3d && prefs.rollHands)
+  // The keyboard shows (the roll, or under the staff); the hands on it, drawn in 3D.
+  const keyboard = prefs.view === 'roll' || prefs.keyboard
+  const hands3d = keyboard && prefs.drawing === '3d' && prefs.showHands
   const midiText = {
     unsupported: 'This browser has no Web MIDI. Use Chrome or Edge.',
     asking: 'Asking for MIDI access…',
@@ -169,18 +190,7 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
       <section>
         <h4>Display</h4>
         <ViewPicker session={session} />
-        {lowerPaneOf(prefs.view) && (
-          <div className="row">
-            <span className="label" title="Float the lower pane over the staff in its own small window">{PANE_NAMES[lowerPaneOf(prefs.view)!]}</span>
-            <Segmented<'docked' | 'floating'>
-              label="Lower pane"
-              value={prefs.pip ? 'floating' : 'docked'}
-              onChange={(v) => set({ pip: v === 'floating' })}
-              options={[['docked', 'Docked', 'Under the staff; drag the bar between them to resize'], ['floating', 'Floating', 'Picture in picture: a small window you can move and resize']]}
-            />
-          </div>
-        )}
-        {(rollView || prefs.view === 'keys') && (
+        {keyboard && (
           <div className="row">
             <span className="label">Keyboard</span>
             <Segmented<'3d' | '2d'>
@@ -190,16 +200,6 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
               options={[['3d', '3D', 'A lit 3D keyboard you can turn; in the roll the notes slide down onto it and the hands can play them'], ['2d', '2D', 'A flat keyboard and falling notes: lighter on slower computers']]}
             />
           </div>
-        )}
-        {roll3d && (
-          <Switch checked={prefs.rollHands} onChange={(rollHands) => set({ rollHands })} hint="The 3D hands play the falling notes with the suggested fingering.">
-            Show hands
-          </Switch>
-        )}
-        {rollView && (
-          <Switch checked={prefs.noteNames} onChange={(noteNames) => set({ noteNames })} hint="Each falling note shows its name as written, such as F♯ or B♭.">
-            Note names
-          </Switch>
         )}
         {hands3d && (
           <div className="row">
@@ -215,52 +215,36 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
           </div>
         )}
         {hands3d && (
-          <Switch checked={prefs.seeThrough} onChange={(seeThrough) => set({ seeThrough })} hint="Hands at half opacity, so the keys under them show.">
-            See-through hands
-          </Switch>
-        )}
-        {hands3d && (
           <div className="row">
-            <span className="label" title="The drawn hands and how far the suggested fingering stretches them">Hand size</span>
+            <span className="label" title="The drawn hands, and how far the suggested fingers may stretch">Hand size</span>
             <Segmented<Prefs['handSize']>
               label="Hand size"
               value={prefs.handSize}
               onChange={(handSize) => set({ handSize })}
-              options={[['small', 'Small', 'About 17 cm from wrist to fingertip'], ['medium', 'Medium', 'About 18.5 cm'], ['large', 'Large', 'About 20 cm']]}
+              options={[['small', 'Small', 'About 17.5 cm from wrist to fingertip; reaches an octave'], ['medium', 'Medium', 'About 18.5 cm; reaches a ninth'], ['large', 'Large', 'About 20 cm; reaches a tenth']]}
             />
           </div>
         )}
-        {prefs.view !== 'roll' && (
-          <div className="row">
-            <span className="label">Layout</span>
-            <Segmented<Prefs['layout']>
-              label="Layout"
-              value={prefs.layout}
-              onChange={(layout) => set({ layout })}
-              options={[['sheet', 'Page', 'Systems wrap like printed music'], ['book', 'Book', 'Two pages side by side that turn as you play'], ['strip', 'Strip', 'One long line that scrolls past']]}
-            />
-          </div>
-        )}
-        {prefs.view !== 'roll' && (
-          <div className="row">
-            <span className="label" title="Also − and = on the keyboard, or Ctrl + scroll over the staff">Notation size</span>
-            <ZoomControl session={session} />
-          </div>
-        )}
-        {prefs.view !== 'roll' && (
+        {prefs.view === 'staff' && (
           <div className="row">
             <span className="label">Notation colours</span>
             <StaffThemePicker session={session} />
           </div>
         )}
-        {prefs.view === 'keys' && (
-          <Switch checked={prefs.targets} onChange={(targets) => set({ targets })} hint="Off trains reading: the keys only show what you press.">
-            Light up the next keys
-          </Switch>
-        )}
       </section>
       <section>
         <h4>Practice</h4>
+        {session.score && (
+          <div className="row">
+            <span className="label" title="Play the piece higher or lower: the score, its sound and the hands all move to the new key">Key</span>
+            <div className="stepper" role="group" aria-label="Transpose">
+              <button type="button" className="chip" aria-label="Down a semitone" disabled={session.transpose <= -12 || session.loading} onClick={() => session.setTranspose(session.transpose - 1)}>−</button>
+              <span className="stepper-value" aria-live="polite">{transposeLabel(session.transpose)}</span>
+              <button type="button" className="chip" aria-label="Up a semitone" disabled={session.transpose >= 12 || session.loading} onClick={() => session.setTranspose(session.transpose + 1)}>+</button>
+              {session.transpose !== 0 && <button type="button" className="chip" disabled={session.loading} onClick={() => session.setTranspose(0)}>Original</button>}
+            </div>
+          </div>
+        )}
         <div className="row">
           <span className="label" title="Covers the music as you play it, so your eyes stay ahead of your hands (R)">Read ahead</span>
           <Segmented<Prefs['readAhead']>
@@ -276,9 +260,6 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
         <Switch checked={prefs.hints} onChange={(hints) => set({ hints })} hint="Wait mode: after 3 s or a wrong note, name the note and light its key. Hinted notes count half.">
           Help when I'm stuck
         </Switch>
-        <Switch checked={prefs.coach} onChange={(coach) => set({ coach })} hint="Loops: +5% after each clean pass up to full tempo, −5% after two rough ones.">
-          Speed up as I get it
-        </Switch>
       </section>
       <section>
         <h4>Sound</h4>
@@ -287,12 +268,6 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
         </Switch>
         <Switch checked={prefs.countIn} onChange={(countIn) => set({ countIn })} hint="One bar of clicks before Play and Listen.">
           Count in
-        </Switch>
-        <Switch checked={prefs.metronome} onChange={(metronome) => set({ metronome })}>
-          Metronome
-        </Switch>
-        <Switch checked={prefs.echo} onChange={(echo) => set({ echo })} hint="Leave off if your piano makes its own sound.">
-          Sound my keyboard through the app
         </Switch>
         <div className="instrument-picker">
           <strong>{session.instrument?.preset ?? 'Built-in piano'}</strong>

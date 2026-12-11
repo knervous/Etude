@@ -4,6 +4,8 @@ import { learningPaths } from '../learningPaths'
 import type { PieceEntry, PracticeSetup, Session } from '../session'
 import { CloseIcon, OpenFileIcon } from './icons'
 import { PathCards, PathDetail, PracticeRoutine } from './LearningPaths'
+import { TechniquePanel } from './Technique'
+import { isTechnique, techniqueFor } from '../practice/technique'
 import { OpenFileButton } from './OpenFile'
 
 type Sort = 'difficulty' | 'composer' | 'title' | 'recent'
@@ -130,8 +132,10 @@ export function Library(props: {
 
   const today = dayKey(now)
   // Library pieces only: a file of the player's own cannot be opened again without the file.
+  // Any exercise played counts, listed in the library or built.
+  const entryOf = (id: string) => byId.get(id) ?? (isTechnique(id) ? techniqueFor(id) : undefined)
   const recent = Object.entries(progress)
-    .filter(([id]) => byId.has(id))
+    .filter(([id]) => entryOf(id))
     .sort((a, b) => b[1].lastPlayed - a[1].lastPlayed)
     .slice(0, 4)
   const daily = useMemo(() => dailySet(pieces, progress, today), [pieces, progress, today])
@@ -189,6 +193,7 @@ export function Library(props: {
                   <PathCards progress={progress} onChoose={onPath} />
                 </section>
               )}
+              {!activePath && <TechniquePanel progress={progress} now={now} onPick={onPick} />}
               <PracticeRoutine today={log[today]} />
               <div className="kpis">
                 <div className="kpi">
@@ -211,7 +216,7 @@ export function Library(props: {
                   <h3>Continue</h3>
                   <div className="cards">
                     {recent.map(([id, pr]) => {
-                      const p = byId.get(id)!
+                      const p = entryOf(id)!
                       return (
                         <button key={id} className={`card ${id === currentId ? 'current' : ''}`} onClick={() => onPick(p)}>
                           <strong>{p.title}</strong>

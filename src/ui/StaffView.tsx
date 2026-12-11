@@ -3,6 +3,8 @@ import type { Result, Step } from '../practice/engine'
 import type { Session } from '../session'
 import { describeMiss, diatonic, fromWritten, nameOf, spell, type KeyPreference, type Spelled } from '../score/pitch'
 import { glyphOf, type ScoreNote } from '../score/types'
+import { handOf } from '../score/build'
+import type { Finger } from '../hands/rig'
 
 interface Stop {
   onMs: number
@@ -195,6 +197,7 @@ export function StaffView({ session }: { session: Session }) {
       lastSystem = -1
       lastPosition = -1
       lastBar = -1
+      drawFingers()
       frame()
     }
 
@@ -397,7 +400,81 @@ export function StaffView({ session }: { session: Session }) {
       markTimer = window.setTimeout(() => marks.replaceChildren(), 2600)
     }
 
+    // Fingers the hands view plays with, written by each note: printed ones in ink (in place of the engraved
+    // digits, hidden meanwhile), suggested ones in grey, the player's own in blue, and a pinned finger that could
+    // not be kept with its neighbours marked. Click a number for the next finger the hand can play the note
+    // with, cheapest first; right-click it to go back to the printed or suggested finger.
+    const SVG = 'http://www.w3.org/2000/svg'
+    const drawFingers = () => {
+      content.querySelectorAll('.fing-shown').forEach((el) => el.remove())
+      const shownFingers = session.fingering
+      const score = session.score
+      content.classList.toggle('fing-live', !!shownFingers && !!score)
+      if (!shownFingers || !score) return
+      // Chords stack their numbers above (right hand) or below (left hand) the whole chord, top note on top.
+      const groups = new Map<Element, Array<{ glyph: string; head: SVGGraphicsElement }>>()
+      for (const glyph of shownFingers.keys()) {
+        const el = els.get(glyph)
+        const head = el?.querySelector('.notehead') as SVGGraphicsElement | null
+        if (!el || !head) continue
+        const key = el.closest('g.chord') ?? el
+        if (!groups.has(key)) groups.set(key, [])
+        groups.get(key)!.push({ glyph, head })
+      }
+      for (const [group, list] of groups) {
+        const boxes = list.map((n) => ({ ...n, box: n.head.getBBox() })).sort((a, b) => a.box.y - b.box.y)
+        const h = boxes[0].box.height
+        const first = score.byGlyph.get(boxes[0].glyph)?.[0]
+        const below = first ? handOf(score, first.staff) === 'left' : false
+        const x = boxes.reduce((s, b) => s + b.box.x + b.box.width / 2, 0) / boxes.length
+        // Outside the staff, clear of the noteheads, as fingering is engraved.
+        const lines = [...(boxes[0].head.closest('g.staff')?.querySelectorAll(':scope > path') ?? [])].slice(0, 5) as SVGGraphicsElement[]
+        const lineTop = lines.length === 5 ? lines[0].getBBox().y : Infinity
+        const lineBottom = lines.length === 5 ? lines[4].getBBox().y : -Infinity
+        const top = Math.min(boxes[0].box.y, lineTop - h * 0.4)
+        const bottom = Math.max(boxes[boxes.length - 1].box.y + boxes[boxes.length - 1].box.height, lineBottom + h * 0.4)
+        const parent = boxes[0].head.parentNode as Element
+        boxes.forEach((b, i) => {
+          const sf = shownFingers.get(b.glyph)!
+          const t = document.createElementNS(SVG, 'text')
+          t.setAttribute('class', `fing-shown fing-${sf.source}${sf.conflict ? ' fing-conflict' : ''}`)
+          t.dataset.glyph = b.glyph
+          t.setAttribute('x', String(x))
+          t.setAttribute('y', String(below ? bottom + h * (1.5 + 1.15 * i) : top - h * (0.45 + 1.15 * (boxes.length - 1 - i))))
+          t.setAttribute('font-size', String(h * 1.45))
+          t.setAttribute('text-anchor', 'middle')
+          t.textContent = String(sf.finger)
+          const tip = document.createElementNS(SVG, 'title')
+          const others = sf.choices.slice(0, sf.good).filter((f) => f !== sf.finger)
+          const why = sf.source === 'user' ? 'your choice' : sf.source === 'printed' ? 'printed' : 'suggested'
+          const clash = sf.conflict ? ` The ${sf.conflict.from === 'user' ? 'chosen' : 'printed'} ${sf.conflict.finger} cannot be played with the notes around it.` : ''
+          tip.textContent = `Finger ${sf.finger} (${why}${others.length ? `; also good: ${others.join(', ')}` : ''}).${clash} Click to change, right-click to reset.`
+          t.append(tip)
+          ;(group === b.head.closest('g.chord') ? parent : b.head.parentNode as Element).append(t)
+        })
+      }
+    }
+    const fingerAt = (e: MouseEvent) => (e.target as Element).closest('.fing-shown') as SVGTextElement | null
+    const onFingerMenu = (e: MouseEvent) => {
+      const t = fingerAt(e)
+      if (!t) return
+      e.preventDefault()
+      session.pinFinger(t.dataset.glyph!, null)
+    }
+    content.addEventListener('contextmenu', onFingerMenu)
+
     const onClick = (e: MouseEvent) => {
+      const fing = fingerAt(e)
+      if (fing) {
+        const glyph = fing.dataset.glyph!
+        const sf = session.fingering?.get(glyph)
+        if (!sf) return
+        // The next playable finger, cheapest first; round again to the suggestion.
+        const ring: Finger[] = sf.choices
+        if (ring.length < 2) return
+        session.pinFinger(glyph, ring[(ring.indexOf(sf.finger) + 1) % ring.length])
+        return
+      }
       const g = (e.target as Element).closest('g.note')
       const list = g && session.score?.byGlyph.get(g.id)
       if (!list?.length) return
@@ -433,6 +510,7 @@ export function StaffView({ session }: { session: Session }) {
       session.on('step', setStep),
       session.on('frame', frame),
       session.on('wrong', showMiss),
+      session.on('fingering', drawFingers),
     ]
     render()
     return () => {
@@ -443,6 +521,7 @@ export function StaffView({ session }: { session: Session }) {
       clearTimeout(resizeTimer)
       clearTimeout(markTimer)
       content.removeEventListener('click', onClick)
+      content.removeEventListener('contextmenu', onFingerMenu)
     }
   }, [session])
 

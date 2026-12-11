@@ -1,3 +1,4 @@
+import { Color } from 'three'
 import type { Prefs } from '../session'
 
 /**
@@ -14,3 +15,11 @@ export const SKIN_TONES: Array<[Prefs['skinTone'], string, string]> = [
 ]
 
 export const SKIN = Object.fromEntries(SKIN_TONES.map(([k, , c]) => [k, c])) as Record<Prefs['skinTone'], string>
+
+// Relative tints preserve the local detail in the baked albedo. Neutral shows the original bake.
+const reference = new Color('#ce9e8a')
+const relative = new Color().setRGB(1 / reference.r, 1 / reference.g, 1 / reference.b)
+export const BAKED_SKIN = Object.fromEntries(SKIN_TONES.map(([tone, , color]) => [
+  tone,
+  tone === 'neutral' ? new Color(0xffffff) : new Color(color).multiply(relative),
+])) as Record<Prefs['skinTone'], Color>

@@ -1,4 +1,9 @@
+import { techniqueId, type TechniqueSpec } from './practice/technique'
 import type { PieceProgress } from './progress/store'
+
+/** A technique exercise's id (practice/technique.ts), at the settings the library lists. */
+const ex = (s: Partial<TechniqueSpec> & Pick<TechniqueSpec, 'kind'>) =>
+  techniqueId({ key: 'c', variant: 'major', octaves: 1, motion: 'parallel', rhythm: 'eighths', ...s })
 
 export const PRACTICE_TARGET = 80
 export const DAILY_PRACTICE_MINUTES = 5
@@ -54,6 +59,43 @@ export const learningPaths: LearningPath[] = [
       { id: 'opentiles/old-french-song', title: 'Old French Song', focus: 'Keep the pulse as phrases begin and end.', mode: 'play', tempo: 0.7 },
       { id: 'opentiles/prelude-in-c', title: 'Prelude in C', focus: 'Maintain the pattern through chord changes.', mode: 'play', tempo: 0.65 },
       { id: 'eltania/grunewald', title: 'Grunewald', focus: 'Keep your place in the longer arrangement.', mode: 'play', tempo: 0.6 },
+    ],
+  },
+  {
+    id: 'warm-ups',
+    title: 'Daily warm-ups',
+    description: 'Even, independent fingers: the short exercises pianists start every practice with.',
+    routine: ['Play each exercise slowly in Wait mode, every finger curved.', 'Raise the tempo a step once it is clean.', 'Finish with a scored pass in Play mode.'],
+    steps: [
+      { id: ex({ kind: 'five', rhythm: 'quarters' }), title: 'Five-finger pattern in C', focus: 'One finger to a key, the hand still.', mode: 'wait', tempo: 0.7 },
+      { id: ex({ kind: 'trills', rhythm: 'sixteenths' }), title: 'Trills between neighbouring fingers', focus: 'The weak fourth and fifth fingers as even as the rest.', mode: 'play', tempo: 0.5 },
+      { id: ex({ kind: 'hanon', rhythm: 'sixteenths' }), title: 'Hanon No. 1', focus: 'The same figure a step higher each time, evenly.', mode: 'play', tempo: 0.5 },
+      { id: ex({ kind: 'chromatic', octaves: 2, rhythm: 'sixteenths' }), title: 'Chromatic scale', focus: 'Third finger on the black keys.', mode: 'play', tempo: 0.5 },
+    ],
+  },
+  {
+    id: 'scales',
+    title: 'Scales round the circle of fifths',
+    description: 'Every major scale over two octaves, one more sharp or flat at a time.',
+    routine: ['Practise each hand alone first.', 'Watch where the thumb passes under, and where the hands do it together.', 'Play both hands in time with the metronome.'],
+    steps: ['c', 'g', 'd', 'a', 'e', 'f', 'bb', 'eb'].map((key) => ({
+      id: ex({ kind: 'scale', key, octaves: 2 }),
+      title: `${key[0].toUpperCase()}${key[1] === 'b' ? '♭' : ''} major scale`,
+      focus: key === 'c' ? 'Thumb under after the third and the fourth finger.' : 'Notice the key signature before you start.',
+      mode: 'play' as const,
+      tempo: 0.6,
+    })),
+  },
+  {
+    id: 'chords',
+    title: 'Arpeggios and chords',
+    description: 'Know a key by its chords: cadences, broken chords and arpeggios.',
+    routine: ['Play the cadence and listen to each chord.', 'Find the same chords broken up and through their inversions.', 'Spread them into arpeggios over two octaves.'],
+    steps: [
+      { id: ex({ kind: 'cadence', rhythm: 'quarters' }), title: 'Cadence in C', focus: 'Move to the nearest notes of each chord.', mode: 'wait', tempo: 0.7 },
+      { id: ex({ kind: 'broken' }), title: 'Broken chords in C', focus: 'One hand shape per inversion.', mode: 'wait', tempo: 0.7 },
+      { id: ex({ kind: 'arpeggio', octaves: 2, rhythm: 'triplets' }), title: 'C major arpeggio', focus: 'Let the arm carry the hand past the thumb.', mode: 'play', tempo: 0.6 },
+      { id: ex({ kind: 'arpeggio', key: 'a', variant: 'minor', octaves: 2, rhythm: 'triplets' }), title: 'A minor arpeggio', focus: 'The same shape from A.', mode: 'play', tempo: 0.6 },
     ],
   },
 ]

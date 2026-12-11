@@ -1,11 +1,12 @@
 import {
   ACESFilmicToneMapping, AmbientLight, BoxGeometry, Color, DirectionalLight, EdgesGeometry, Group, HemisphereLight,
-  LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshStandardMaterial, PCFSoftShadowMap, PerspectiveCamera, Raycaster, Scene, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
+  LineBasicMaterial, LineSegments, Mesh, MeshStandardMaterial, PCFSoftShadowMap, PerspectiveCamera, Raycaster, Scene, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
 } from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { NoteHighway } from '../roll/highway'
 import { isBlack, keyCenter, keyWidth, KEYS } from './keyboard'
-import { WRIST_BONE, type HandRig, type Side } from './rig'
+import { placeArm } from './arm'
+import type { HandRig, Side } from './rig'
 
 /** Where a hand is: its wrist joint in keyboard millimetres and its orientation (radians). */
 export interface WristPose {
@@ -20,28 +21,9 @@ export interface WristPose {
   roll: number
 }
 
-/**
- * Model frame → keyboard frame. The bespoke hand rig (`tools/build-hands.py`) is exported directly in
- * keyboard orientation (+X rising pitch, +Y dorsal/up, -Z distal along keys) with separate true left and
- * right armatures, so this transform is the identity.
- */
-export const MODEL_TO_KEYS = new Matrix4().identity()
-
-/** Places a hand rig so its wrist joint sits at the pose, scaled from model units to millimetres. */
+/** Places a hand rig and its forearm so its wrist joint sits at the pose, scaled from model units to millimetres (arm.ts). */
 export function placeHand(rig: HandRig, pose: WristPose, scale: number): void {
-  const wrist = rig.bones.get(WRIST_BONE)!.position
-  const m = new Matrix4().makeTranslation(pose.x, pose.y, pose.z)
-  // Yaw about +Y (+ turns fingers towards +X), pitch about +X (+ tips fingers down),
-  // roll about +Z (+ lifts the thumb side: +Z on left hand, -Z on right hand).
-  const thumbSign = rig.side === 'left' ? 1 : -1
-  m.multiply(new Matrix4().makeRotationY(-pose.yaw))
-  m.multiply(new Matrix4().makeRotationX(-pose.pitch))
-  m.multiply(new Matrix4().makeRotationZ(pose.roll * thumbSign))
-  m.multiply(new Matrix4().makeScale(scale, scale, scale))
-  m.multiply(new Matrix4().makeTranslation(-wrist.x, -wrist.y, -wrist.z))
-  rig.root.matrixAutoUpdate = false
-  rig.root.matrix.copy(m)
-  rig.root.updateMatrixWorld(true)
+  placeArm(rig, pose, scale)
 }
 
 interface KeyMesh {
