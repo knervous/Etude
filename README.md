@@ -4,6 +4,8 @@ Sight-reading and piano practice in the browser, with a MIDI keyboard or the com
 
 [etude.eltania.com](https://etude.eltania.com) · [Source](https://github.com/knervous/Etude)
 
+![Grunewald on the staff, with the keyboard under it: notes falling onto the keys, key lanes, and both hands playing](docs/images/staff-and-hands.jpg)
+
 ## Why
 
 Most people who learn the piano practise alone, between lessons or without them. Three things are hard to get on your own:
@@ -13,6 +15,8 @@ Most people who learn the piano practise alone, between lessons or without them.
 - **Which finger, and how the hand moves.** The question beginners ask most is which finger plays which note, and how the hand gets from one position to the next.
 
 Étude keeps the notation as the main view and listens through a MIDI keyboard. In Wait mode the music waits for the right notes, in Play mode it grades each note as good, early, late or missed, and in Listen mode it plays the piece while you read. Loops target the bars you miss and speed up as you get them. For how a passage sits under the hand, Étude suggests a finger for each note on the staff. It also draws hands that play those fingers on a 3D keyboard, planned from the notes and solved for a small, medium or large hand.
+
+![The 3D hands playing Grunewald as the notes fall onto the keys](docs/images/hands.gif)
 
 ## Features
 
@@ -27,6 +31,11 @@ Most people who learn the piano practise alone, between lessons or without them.
 - Learning paths, a daily routine, opt-in practice tracking, backup export and import
 - Built-in piano (GeneralUser GS), the Salamander concert grand, or a local SoundFont; sustain pedal; latency check
 - Hands and part select, tempo 20–150%, metronome, count-in
+
+<p>
+  <img src="docs/images/piano-roll.jpg" alt="The piano roll close up: both hands, note names and key lanes" width="49%">
+  <img src="docs/images/learning-paths-and-technique.jpg" alt="The library: learning paths and technique exercises" width="49%">
+</p>
 
 ## Using it
 
