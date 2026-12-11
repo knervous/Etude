@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useReducer, useRef, useState } from 'react'
+import { lazy, startTransition, Suspense, useEffect, useReducer, useRef, useState } from 'react'
 import { featuredId, fetchMedia } from './media'
 import { learningPaths } from './learningPaths'
 import type { Mode } from './practice/engine'
@@ -107,8 +107,22 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
 
   useEffect(() => session.on('change', refresh), [session])
   useEffect(() => {
-    const t = setInterval(() => session.engine?.running && refresh(), 150)
-    return () => clearInterval(t)
+    // Played keys and the running clock redraw the page at the next frame as an interruptible update, so a
+    // MIDI note arriving meanwhile (on this same thread) is handled at once rather than after the redraw.
+    let frame = 0
+    const later = () => {
+      frame ||= requestAnimationFrame(() => {
+        frame = 0
+        startTransition(refresh)
+      })
+    }
+    const off = session.on('played', later)
+    const t = setInterval(() => session.engine?.running && later(), 150)
+    return () => {
+      off()
+      clearInterval(t)
+      cancelAnimationFrame(frame)
+    }
   }, [session])
 
   useEffect(() => {

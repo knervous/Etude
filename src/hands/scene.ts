@@ -54,7 +54,7 @@ export class HandsScene {
   private wanted: [number, number] = [keyCenter(48), keyCenter(84)]
   private velocity: [number, number] = [0, 0]
   private lastFrame = 0
-  private size = { w: 0, h: 0 }
+  private size = { w: 0, h: 0, ratio: 1 }
   hands: Partial<Record<Side, HandRig>> = {}
   /** Falling notes, when the scene shows the roll. */
   highway: NoteHighway | null = null
@@ -65,9 +65,13 @@ export class HandsScene {
   keysOnly = false
   private ray = new Raycaster()
 
-  readonly canvas: HTMLCanvasElement
+  readonly canvas: HTMLCanvasElement | OffscreenCanvas
 
-  constructor(canvas: HTMLCanvasElement) {
+  /**
+   * `controls` receives the pointer events that turn the camera: the canvas itself on the page, or a stand-in
+   * fed with the page's events when the scene draws in a worker (view3d.ts).
+   */
+  constructor(canvas: HTMLCanvasElement | OffscreenCanvas, controls: HTMLElement = canvas as HTMLCanvasElement) {
     this.canvas = canvas
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: false })
     this.renderer.outputColorSpace = SRGBColorSpace
@@ -91,7 +95,7 @@ export class HandsScene {
     fill.position.set(0, 300, 600)
     this.scene.add(fill)
     this.buildKeyboard()
-    this.controls = new OrbitControls(this.camera, canvas)
+    this.controls = new OrbitControls(this.camera, controls)
     this.controls.enableDamping = false
     this.controls.zoomSpeed = 0.8
     this.controls.minDistance = 120
@@ -115,11 +119,11 @@ export class HandsScene {
     this.fit()
   }
 
-  /** The key, or falling note, under a point on the canvas (client pixels). */
-  pickPitch(clientX: number, clientY: number): number | null {
-    const r = this.canvas.getBoundingClientRect()
-    if (!r.width || !r.height) return null
-    const ndc = new Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1)
+  /** The key, or falling note, under a point on the canvas (CSS pixels from its top left corner). */
+  pickPitch(x: number, y: number): number | null {
+    const { w, h } = this.size
+    if (!w || !h) return null
+    const ndc = new Vector2((x / w) * 2 - 1, -(y / h) * 2 + 1)
     this.ray.setFromCamera(ndc, this.camera)
     const meshes = [...this.keys.values()].map((k) => k.mesh)
     const key = this.ray.intersectObjects(meshes, false)[0]
@@ -308,16 +312,26 @@ export class HandsScene {
     cam.updateProjectionMatrix()
   }
 
-  /** Sizes the drawing buffer to the canvas. Returns true when it changed. */
+  /** Sizes the drawing buffer to a canvas on the page. Returns true when it changed. */
   resize(): boolean {
-    const w = this.canvas.clientWidth
-    const h = this.canvas.clientHeight
-    if (w === this.size.w && h === this.size.h) return false
-    this.size = { w, h }
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+    const canvas = this.canvas as HTMLCanvasElement
+    return this.setSize(canvas.clientWidth, canvas.clientHeight, window.devicePixelRatio || 1)
+  }
+
+  /** Sizes the drawing buffer to w × h CSS pixels at a device pixel ratio. Returns true when it changed. */
+  setSize(w: number, h: number, dpr: number): boolean {
+    const ratio = Math.min(dpr || 1, 2)
+    if (w === this.size.w && h === this.size.h && ratio === this.size.ratio) return false
+    this.size = { w, h, ratio }
+    this.renderer.setPixelRatio(ratio)
     this.renderer.setSize(w, h, false)
     this.fit()
     return true
+  }
+
+  /** The canvas size in CSS pixels. */
+  get height(): number {
+    return this.size.h
   }
 
   /** Key depression (0–1) and an optional tint per key. */

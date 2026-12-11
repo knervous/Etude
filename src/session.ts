@@ -161,6 +161,11 @@ const defaultPrefs: Prefs = {
 
 type Events = {
   change: void
+  /**
+   * A key played or let go: like `change`, but the page catches up in its own time (at the next frame, and
+   * interruptibly), so a chord's later notes never wait for it to redraw after the first.
+   */
+  played: void
   score: void
   frame: void
   result: { note: ScoreNote; result: Result | null }
@@ -845,7 +850,7 @@ export class Session extends Emitter<Events> {
       this.pendingSound.delete(e.pitch)
       if (e.source !== 'midi' || this.prefs.echo) this.synth?.noteOff(ECHO_CHANNEL, e.pitch)
     }
-    this.emit('change', undefined)
+    this.emit('played', undefined)
   }
 
   async play(): Promise<void> {

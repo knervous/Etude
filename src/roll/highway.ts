@@ -79,7 +79,7 @@ export class NoteHighway {
   private glows: InstancedMesh
   private pedals: InstancedMesh
   private labels: Sprite[] = []
-  private textures = new Map<string, CanvasTexture>()
+  private textures = new Map<string, Texture2D>()
   private beats: LineSegments
   private lane: Mesh
   private keyLanes: Mesh
@@ -357,12 +357,11 @@ export class NoteHighway {
   }
 
   /** A label texture per name, drawn once. */
-  private texture(text: string): CanvasTexture {
+  private texture(text: string): Texture2D {
     let tex = this.textures.get(text)
     if (tex) return tex
-    const c = document.createElement('canvas')
-    c.width = c.height = 128
-    const ctx = c.getContext('2d')!
+    const c = textureCanvas(128)
+    const ctx = c.getContext('2d') as CanvasRenderingContext2D
     ctx.font = `700 ${text.length > 1 ? 58 : 66}px Inter, system-ui, sans-serif`
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
@@ -424,10 +423,20 @@ function lowerBound(notes: ScoreNote[], t: number): number {
 }
 
 /** A soft radial spot for the glow where a note meets its key. */
-function glowTexture(): CanvasTexture {
+/** A texture drawn on a canvas, on the page or off it (when the view draws in a worker). */
+type Texture2D = CanvasTexture<HTMLCanvasElement | OffscreenCanvas>
+
+/** A square canvas to draw a texture on: off the page when the view draws in a worker. */
+function textureCanvas(size: number): HTMLCanvasElement | OffscreenCanvas {
+  if (typeof document === 'undefined') return new OffscreenCanvas(size, size)
   const c = document.createElement('canvas')
-  c.width = c.height = 64
-  const ctx = c.getContext('2d')!
+  c.width = c.height = size
+  return c
+}
+
+function glowTexture(): Texture2D {
+  const c = textureCanvas(64)
+  const ctx = c.getContext('2d') as CanvasRenderingContext2D
   const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32)
   grad.addColorStop(0, 'rgba(255,255,255,0.95)')
   grad.addColorStop(0.35, 'rgba(255,255,255,0.45)')
