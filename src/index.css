@@ -28,7 +28,8 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .landing-width { width: min(1200px, calc(100% - 88px)); margin-inline: auto; }
 .landing-nav { min-height: 88px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .landing-brand { display: flex; align-items: center; gap: 11px; font: 30px/.95 Georgia, serif; }
-.brand-note { align-self: flex-end; margin: 0 0 3px 2px; color: var(--muted); font: 500 12px/1.2 system-ui, sans-serif; letter-spacing: 0.02em; text-decoration: none; opacity: 0.8; transition: opacity 150ms, color 150ms; }
+.brand-name { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.brand-note { margin-left: 1px; color: var(--muted); font: 500 12px/1.2 system-ui, sans-serif; letter-spacing: 0.02em; text-decoration: none; opacity: 0.8; transition: opacity 150ms, color 150ms; }
 .brand-note:hover, .brand-note:focus-visible { color: var(--text); opacity: 1; text-decoration: underline; text-underline-offset: 3px; }
 .brand-mark { display: grid; place-items: center; width: 35px; height: 39px; color: var(--accent); border: 1px solid var(--line); border-radius: 30px 30px 24px 24px; font: 23px/1 'Segoe UI Symbol', serif; }
 .landing-library { display: flex; align-items: center; gap: 9px; background: transparent; border: 1px solid #465246; border-radius: 8px; padding: 10px 15px; font-weight: 600; white-space: nowrap; }
