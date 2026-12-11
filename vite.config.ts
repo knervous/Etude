@@ -1,6 +1,6 @@
 /// <reference types="vitest/config" />
 import react from '@vitejs/plugin-react'
-import { createReadStream, statSync } from 'node:fs'
+import { createReadStream, readFileSync, statSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
@@ -61,11 +61,25 @@ function localMedia(): Plugin {
   }
 }
 
+// The link preview image (index.html's og:image) at a fixed address: the page's other assets are hashed.
+function previewImage(): Plugin {
+  return {
+    name: 'preview-image',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'og.jpg', source: readFileSync(join(root, 'public', 'og.jpg')) })
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), localMedia()],
+  plugins: [react(), localMedia(), previewImage()],
   optimizeDeps: { exclude: ['verovio'] },
   // Explicitly exclude the legacy public/soundfonts location from deploys.
   publicDir: false,
   build: { chunkSizeWarningLimit: 9000 },
   test: { environment: 'node' },
+  server: {
+    port: 4480
+  }
 })

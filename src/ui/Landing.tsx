@@ -164,7 +164,10 @@ export function Landing({ onPractice, onLibrary, onPath, onFile, onPiece }: {
   return (
     <div className="landing">
       <header className="landing-nav landing-width">
-        <div className="landing-brand"><span className="brand-mark" aria-hidden="true">𝄞</span> Étude</div>
+        <div className="landing-brand">
+          <span className="brand-mark" aria-hidden="true">𝄞</span> Étude
+          <a className="brand-note" href="https://github.com/knervous/Etude" title="Free forever: the code is on GitHub under MIT No Attribution">Free and open source</a>
+        </div>
         <nav aria-label="Main">
           <OpenFileButton className="landing-library" disabled={!authorized} onFile={openFile}>
             <OpenFileIcon /> Open a file

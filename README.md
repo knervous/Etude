@@ -36,12 +36,12 @@ You need Node 22.12 or later, and Chrome or Edge for Web MIDI. Other browsers wo
 npm install
 npm run library:fetch          # scores into library/, the GeneralUser GS sound pack into soundfonts/
 npm run library:grunewald      # optional: the Grunewald transcription, from an Eltania checkout beside Etude
-npm run dev                    # http://localhost:5173
+npm run dev                    # http://localhost:4480
 ```
 
 `library:fetch` sparse-clones the score sources into `.sources/` and writes `library/index.json`. Run it again to update. `--only=opentiles,lieder,soundfont` limits what it fetches. `library:grunewald` takes the Eltania checkout's path as an argument if it is not at `../eltania`.
 
-The concert grand is built from a 296 MiB download, so it is not fetched. Download the Salamander Grand Piano SF2 from [FreePats](https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html), then run `node tools/build-grand-sf3.mjs <file.sf2>`. This needs ffmpeg on the PATH and writes `soundfonts/SalamanderGrand.sf3`.
+The concert grand's sound file is not in the repository and is not fetched. Without it, the studio plays the built-in GeneralUser GS piano.
 
 The dev server serves `library/`, `soundfonts/` and `recordings/` under `/media`. They are all gitignored.
 
@@ -54,7 +54,7 @@ npm run build          # type-check and production build into dist/
 npm run kernel         # rebuild src/hands/kernel.wasm from assembly/chain.ts (AssemblyScript, SIMD)
 ```
 
-`http://localhost:5173/tools/hands-lab.html` poses the hands on short passages without the studio. Use `?piece=scale|fast|black|bmajor|chords|octaves|alberti|leaps`, `?t=<ms>` to freeze time, or `?play=1` to loop.
+`http://localhost:4480/tools/hands-lab.html` poses the hands on short passages without the studio. Use `?piece=scale|fast|black|bmajor|chords|octaves|alberti|leaps`, `?t=<ms>` to freeze time, or `?play=1` to loop.
 
 ## Keys
 
@@ -97,8 +97,8 @@ The hands are planned in a worker. `fingering.ts` chooses a finger for each note
 | [OpenTiles catalogue](https://github.com/KunalGehlot/OpenTiles/tree/main/catalogue) | scores (MusicXML) | CC0 |
 | [OpenScore Lieder](https://github.com/OpenScore/Lieder) | scores (MXL) | CC0 |
 | [GeneralUser GS](https://www.schristiancollins.com/generaluser.php) by S. Christian Collins, as shipped by [SpessaSynth](https://github.com/spessasus/SpessaSynth/tree/master/soundfonts) | built-in sounds (SF3) | GeneralUser GS licence |
-| [Salamander Grand Piano](https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html) by Alexander Holm, reduced and compressed for Étude (`tools/build-grand-sf3.mjs`) | concert grand (SF3) | CC-BY 3.0 |
-| [Momentum Human Rig](https://github.com/facebookresearch/MHR) by Meta Platforms, Inc., re-rigged and adapted for Étude (`tools/build-hands-mhr.py` → `public/hand.glb`) | the hands | Apache-2.0 |
+| [Salamander Grand Piano](https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html) by Alexander Holm, reduced and compressed for Étude | concert grand (SF3) | CC-BY 3.0 |
+| [Momentum Human Rig](https://github.com/facebookresearch/MHR) by Meta Platforms, Inc., re-rigged and adapted for Étude (`public/hand.glb`) | the hands | Apache-2.0 |
 | [Human skin close-up](https://commons.wikimedia.org/wiki/File:Human_skin_close-up.jpg) by Montavius Howard (TongCreator) | skin texture detail on the hands | CC0 |
 | [Verovio](https://www.verovio.org/) by the RISM Digital Center and contributors | engraving | LGPL-3.0 |
 | [SpessaSynth](https://github.com/spessasus/SpessaSynth) | sound | Apache-2.0 |
