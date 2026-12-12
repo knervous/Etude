@@ -64,6 +64,7 @@ The staff has page, book, and strip layouts. Add a 2D or 3D keyboard below it or
 | Source | Used for | License |
 |---|---|---|
 | [OpenTiles](https://github.com/KunalGehlot/OpenTiles/tree/main/catalogue) and [OpenScore Lieder](https://github.com/OpenScore/Lieder) | MusicXML and MXL scores | CC0 |
+| [First Editions of Fryderyk Chopin's Music](https://github.com/pl-wnifc/humdrum-chopin-first-editions) by [The Fryderyk Chopin Institute](https://nifc.pl) ([chopinscores.org](https://chopinscores.org)) | Solo piano scores. Étude converts one first edition per work to MEI and omits printed fingering and encoder notes. | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | [GeneralUser GS](https://www.schristiancollins.com/generaluser.php) by S. Christian Collins, via [SpessaSynth](https://github.com/spessasus/SpessaSynth/tree/master/soundfonts) | Built-in sound pack | GeneralUser GS license |
 | [Salamander Grand Piano](https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html) by Alexander Holm | Concert grand. Étude uses a reduced, compressed SF3. | CC BY 3.0 |
 | [Momentum Human Rig](https://github.com/facebookresearch/MHR) by Meta Platforms, Inc. | Base model for Étude’s custom 3D hand rig | Apache-2.0 |

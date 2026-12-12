@@ -11,9 +11,9 @@ npm run library:grunewald      # import Grunewald from the neighboring Eltania c
 npm run dev                    # http://localhost:4480
 ```
 
-Run `npm run library:fetch` again to refresh the score index and sound pack. To limit a fetch, pass `-- --only=opentiles,lieder,soundfont` with the sources you want. If Eltania lives elsewhere, pass its checkout path to `npm run library:grunewald -- <path>`.
+Run `npm run library:fetch` again to refresh the score index and sound pack. To limit a fetch, pass `-- --only=opentiles,lieder,chopin,soundfont` with the sources you want. If Eltania lives elsewhere, pass its checkout path to `npm run library:grunewald -- <path>`.
 
-The studio uses GeneralUser GS by default. To use the concert grand locally, place `SalamanderGrand.sf3` in `soundfonts/`.
+The studio uses GeneralUser GS by default. To try the concert grand locally, download the [Salamander Grand Piano SF2](https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html) and run `node tools/build-grand-sf3.mjs <file.sf2>`.
 
 Vite serves local files from `library/`, `soundfonts/`, and `recordings/` under `/media`. Git ignores those local assets.
 

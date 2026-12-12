@@ -77,7 +77,7 @@ async function access(request, env, url) {
   return issueSession(token, env, url.hostname)
 }
 
-const TEXT_MEDIA = /\.(?:json|musicxml)$/
+const TEXT_MEDIA = /\.(?:json|musicxml|mei)$/
 
 function acceptsGzip(request) {
   return (request.headers.get('Accept-Encoding') ?? '').split(',').some((part) => {
@@ -102,7 +102,7 @@ async function media(request, env, path) {
   }
   if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'Method not allowed.' }, 405, { Allow: 'GET, HEAD' })
   const key = path.slice('/media/'.length)
-  if (!/^(library|soundfonts|recordings)\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:json|musicxml|mxl|sf3|mp3)$/.test(key)) {
+  if (!/^(library|soundfonts|recordings)\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:json|musicxml|mxl|mei|sf3|mp3)$/.test(key)) {
     return json({ error: 'Media not found.' }, 404)
   }
   const bucketKey = PREFIX + key

@@ -13,9 +13,12 @@ if (!tempo || beats !== '3' || beatType !== '4') throw new Error('Expected the G
 
 // Transcribe the active piano MIDI clips. Quantize to sixteenths, and simplify
 // performed releases to readable two-staff notation for sight-reading.
+// The sustain pedal (CC64) becomes Ped. marks: down at 64 and above, as a piano reads it.
 const divisions = 4
 const bar = 3 * divisions
 const notes = []
+const pedal = []
+let pedalDown = false
 let length = 0
 const clips = project.matchAll(/<ITEM\s+POSITION ([\d.]+)\s+LOOP 0\s+LENGTH ([\d.]+)\s+NAME "[^"]+"\s+SOFFS 0\.0+\s+IGUID [^\r\n]+\s+<SOURCE MIDI\s+HASDATA 1 (\d+) QN([\s\S]*?)\r?\n\s+GUID /g)
 for (const [, position, duration, ppq, events] of clips) {
@@ -30,6 +33,15 @@ for (const [, position, duration, ppq, events] of clips) {
     const type = parseInt(status, 16) >> 4
     const pitch = parseInt(key, 16)
     const velocity = parseInt(value, 16)
+    if (type === 11 && pitch === 64) {
+      // Events past the clip's end are never played.
+      const at = Math.round(tick / Number(ppq) * divisions)
+      if (at < clipLength && (velocity >= 64) !== pedalDown) {
+        pedalDown = velocity >= 64
+        pedal.push({ at: offset + at, down: pedalDown })
+      }
+      continue
+    }
     if (type === 9 && velocity) held.set(pitch, tick)
     else if ((type === 8 || type === 9) && held.has(pitch)) {
       const start = held.get(pitch)
@@ -41,6 +53,27 @@ for (const [, position, duration, ppq, events] of clips) {
   }
 }
 if (!notes.length || !length || length % bar) throw new Error('Could not transcribe the Grunewald piano clips.')
+
+// Pedal marks: a press, a release, or a change where the pedal comes straight back down. Still down at the end: released there.
+if (pedalDown) pedal.push({ at: length, down: false })
+const pedalMarks = []
+for (let i = 0; i < pedal.length; i++) {
+  const p = pedal[i]
+  if (!p.down && pedal[i + 1]?.down && pedal[i + 1].at === p.at) {
+    pedalMarks.push({ at: p.at, type: 'change' })
+    i++
+  } else pedalMarks.push({ at: p.at, type: p.down ? 'start' : 'stop' })
+}
+
+/** The pedal marks in a bar, under the lower staff, written after both staves (stepping back to each mark). */
+function writePedal(start) {
+  return pedalMarks.filter((m) => m.at >= start && (m.at < start + bar || (m.at === length && start + bar === length))).map((m) => {
+    const back = start + bar - m.at
+    const direction = '<direction placement="below"><direction-type><pedal type="' + m.type + '" line="no" sign="yes"/></direction-type>' +
+      '<staff>2</staff><sound damper-pedal="' + (m.type === 'stop' ? 'no' : 'yes') + '"/></direction>'
+    return back ? '<backup><duration>' + back + '</duration></backup>' + direction + '<forward><duration>' + back + '</duration></forward>' : direction
+  }).join('\n')
+}
 
 const pitchNames = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B']
 const values = [[12, 'half', true], [8, 'half'], [6, 'quarter', true], [4, 'quarter'], [3, 'eighth', true], [2, 'eighth'], [1, '16th']]
@@ -97,7 +130,7 @@ const measures = []
 for (let start = 0; start < length; start += bar) {
   measures.push('<measure number="' + (measures.length + 1) + '">\n' + (start ? '' : attributes + '\n') +
     writeStaff(1, start) + '\n<backup><duration>' + bar + '</duration></backup>\n' +
-    writeStaff(2, start) + '\n</measure>')
+    writeStaff(2, start) + '\n' + writePedal(start) + '\n</measure>')
 }
 
 const composer = entry.composer.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
@@ -116,4 +149,4 @@ mkdirSync(join(root, 'recordings'), { recursive: true })
 copyFileSync(recording, join(root, 'recordings', 'grunewald.mp3'))
 writeFileSync(join(library, entry.file), score)
 writeFileSync(index, JSON.stringify({ pieces: [entry, ...catalogue.filter((piece) => piece.id !== entry.id)] }, null, 2) + '\n')
-console.log('Imported Grunewald (' + measures.length + ' bars) and the Eltania master.')
+console.log('Imported Grunewald (' + measures.length + ' bars, ' + pedalMarks.length + ' pedal marks) and the Eltania master.')

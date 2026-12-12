@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react'
 import type { Result, Step } from '../practice/engine'
 import type { Session } from '../session'
-import { describeMiss, diatonic, fromWritten, nameOf, spell, type KeyPreference, type Spelled } from '../score/pitch'
+import { describeMiss, diatonic, fromWritten, nameOf, onStaff, spell, type KeyPreference, type Spelled } from '../score/pitch'
 import { glyphOf, type ScoreNote } from '../score/types'
 import { handOf } from '../score/build'
 import type { Finger } from '../hands/rig'
+import './staffPlayed.css'
 
 interface Stop {
   onMs: number
@@ -30,6 +31,27 @@ interface SystemBox {
 
 const RESULT_CLASSES = ['res-good', 'res-early', 'res-late', 'res-retry', 'res-hinted', 'res-missed']
 
+/** One staff of a system, as engraved: what placing a played note on it needs. */
+interface StaffGeometry {
+  /** The five lines, top to bottom (content px). */
+  lines: number[]
+  space: number
+  /** Clefs along the system: where each starts, the pitch it names (diatonic) and the height of that line. */
+  clefs: Array<{ x: number; pitch: number; y: number }>
+  /** Key signatures along the system: where each starts and the accidental each letter takes (C = 0 ... B = 6). */
+  keys: Array<{ x: number; accidentals: number[] }>
+}
+
+/** SMuFL clefs by code point: the pitch (diatonic) of the line they sit on, octave variants included. */
+const CLEF_PITCH: Record<string, number> = {
+  '50': 32, '51': 18, '52': 25, '53': 39, '54': 46, '5C': 28, '5D': 21, '62': 24, '63': 10, '64': 17, '65': 31, '66': 38,
+}
+/** Letters (C = 0) in the order a key signature adds sharps, and flats. */
+const SHARP_ORDER = [3, 0, 4, 1, 5, 2, 6]
+const FLAT_ORDER = [6, 2, 5, 1, 4, 0, 3]
+const lineY = (d: string | null) => Number(/^M\s*[-\d.]+[\s,]+([-\d.]+)/.exec(d ?? '')?.[1] ?? NaN)
+const hrefOf = (use: Element | null) => use?.getAttribute('xlink:href') ?? use?.getAttribute('href') ?? ''
+
 /** Engraved score with a play cursor. Notes are coloured by result as the engine judges them. */
 export function StaffView({ session }: { session: Session }) {
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -39,6 +61,7 @@ export function StaffView({ session }: { session: Session }) {
   const hintRef = useRef<HTMLDivElement>(null)
   const masksRef = useRef<HTMLDivElement>(null)
   const navRef = useRef<HTMLDivElement>(null)
+  const playedRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const scroll = scrollRef.current!
@@ -47,6 +70,7 @@ export function StaffView({ session }: { session: Session }) {
     const marks = marksRef.current!
     const hintEl = hintRef.current!
     const [maskA, maskB] = [...masksRef.current!.children] as HTMLDivElement[]
+    const played = playedRef.current!
     let prefer: KeyPreference = 'neutral'
     let hintKey = ''
     let markTimer = 0
@@ -176,6 +200,15 @@ export function StaffView({ session }: { session: Session }) {
         }
       }
       systemBoxes = [...systems.values()]
+      systemEls = []
+      for (const [el, box] of systems) systemEls[box.index] = el
+      geometry.clear()
+      played.replaceChildren()
+      held.clear()
+      // Played notes go on the hands' staves: the first part with two staves, upper right and lower left.
+      const right = score.staves.findIndex((st) => handOf(score, st) === 'right')
+      const left = score.staves.findIndex((st) => handOf(score, st) === 'left')
+      handStaves = right >= 0 && left >= 0 ? [right, left] : [0, Math.max(0, score.staves.length - 1)]
       barLeft.clear()
       content.querySelectorAll('g.measure').forEach((m) => barLeft.set(m.id, m.getBoundingClientRect().left - base.left))
       if (book) {
@@ -198,6 +231,7 @@ export function StaffView({ session }: { session: Session }) {
       lastPosition = -1
       lastBar = -1
       drawFingers()
+      syncPlayed()
       frame()
     }
 
@@ -303,6 +337,7 @@ export function StaffView({ session }: { session: Session }) {
       if (!engine || !stops.length) {
         cursor.style.display = 'none'
         maskA.style.display = maskB.style.display = 'none'
+        played.style.visibility = 'hidden'
         return
       }
       const p = engine.position
@@ -313,6 +348,7 @@ export function StaffView({ session }: { session: Session }) {
       cursor.style.height = `${a.height + 12}px`
       cursor.classList.toggle('waiting', engine.waiting)
       showHint(engine.hint())
+      placePlayed(a, x)
 
       const jumped = Math.abs(p - lastPosition) > 1500 || p < lastPosition
       lastPosition = p
@@ -337,6 +373,135 @@ export function StaffView({ session }: { session: Session }) {
         const target = Math.max(0, a.top - scroll.clientHeight * 0.15)
         const visible = a.top >= scroll.scrollTop && a.top + a.height <= scroll.scrollTop + scroll.clientHeight
         if (engine.running || jumped || !visible) scroll.scrollTo({ top: target, behavior: jumped ? 'auto' : 'smooth' })
+      }
+      played.style.visibility = cursor.style.visibility || 'visible'
+    }
+
+    // The keys being held, drawn faintly where the cursor is: from middle C up on the right hand's staff, the rest
+    // on the left hand's, by the clef and key signature in force there. They follow the cursor while held and
+    // fade where they are when let go.
+    let systemEls: Element[] = []
+    const geometry = new Map<number, StaffGeometry[]>()
+    const held = new Map<number, { el: HTMLDivElement; layout: string }>()
+    let handStaves: [number, number] = [0, 0]
+    let showingPlayed = session.prefs.showPlayed
+
+    const geometryOf = (system: number): StaffGeometry[] => {
+      const known = geometry.get(system)
+      if (known) return known
+      const staves: StaffGeometry[] = []
+      const sys = systemEls[system]
+      const base = content.getBoundingClientRect()
+      for (const measure of sys?.querySelectorAll('g.measure') ?? []) {
+        ;[...measure.children].filter((c) => c.classList.contains('staff')).forEach((staff, n) => {
+          const paths = [...staff.children].filter((c) => c.tagName.toLowerCase() === 'path').slice(0, 5)
+          if (!staves[n]) {
+            if (paths.length < 5) return
+            const lines = paths.map((path) => {
+              const r = path.getBoundingClientRect()
+              return r.top + r.height / 2 - base.top
+            })
+            staves[n] = { lines, space: (lines[4] - lines[0]) / 4, clefs: [], keys: [] }
+          }
+          const geo = staves[n]
+          const units = paths.map((path) => lineY(path.getAttribute('d')))
+          for (const clef of staff.querySelectorAll('g.clef')) {
+            const use = clef.querySelector('use')
+            const pitch = CLEF_PITCH[/E0([56][0-9A-F])/i.exec(hrefOf(use))?.[1]?.toUpperCase() ?? '']
+            if (pitch === undefined) continue
+            // The line the clef names is the one its glyph is drawn on.
+            const cy = Number(/translate\(\s*[-\d.]+[\s,]+([-\d.]+)/.exec(use?.getAttribute('transform') ?? '')?.[1] ?? NaN)
+            let line = ({ 4: 3, 3: 1, 0: 2 } as Record<number, number>)[pitch % 7] ?? 3
+            if (units.length === 5 && Number.isFinite(cy)) line = units.reduce((best, u, i) => (Math.abs(u - cy) < Math.abs(units[best] - cy) ? i : best), 0)
+            geo.clefs.push({ x: clef.getBoundingClientRect().left - base.left, pitch, y: geo.lines[line] })
+          }
+          for (const key of staff.querySelectorAll('g.keySig')) {
+            const signs = [...key.querySelectorAll('use')].map(hrefOf)
+            const accidentals = [0, 0, 0, 0, 0, 0, 0]
+            SHARP_ORDER.slice(0, signs.filter((h) => h.includes('E262')).length).forEach((l) => (accidentals[l] = 1))
+            FLAT_ORDER.slice(0, signs.filter((h) => h.includes('E260')).length).forEach((l) => (accidentals[l] = -1))
+            geo.keys.push({ x: key.getBoundingClientRect().left - base.left, accidentals })
+          }
+        })
+      }
+      for (const geo of staves) {
+        geo?.clefs.sort((p, q) => p.x - q.x)
+        geo?.keys.sort((p, q) => p.x - q.x)
+      }
+      geometry.set(system, staves)
+      return staves
+    }
+
+    const placePlayed = (a: Stop, x: number) => {
+      if (!held.size) return
+      const staves = geometryOf(a.system)
+      const notes = [...held].map(([pitch, h]) => {
+        const n = staves.length > 1 ? handStaves[pitch >= 60 ? 0 : 1] : 0
+        const geo = staves[n] ?? staves[0]
+        if (!geo) return null
+        const clef = geo.clefs.findLast((c) => c.x <= x + 1) ?? geo.clefs[0] ?? { pitch: 32, y: geo.lines[3] }
+        const key = geo.keys.findLast((k) => k.x <= x + 1)?.accidentals ?? [0, 0, 0, 0, 0, 0, 0]
+        const { steps, letter, sign } = onStaff(pitch, clef.pitch, key)
+        return { h, n, geo, step: letter, y: clef.y - (steps * geo.space) / 2, sign }
+      }).filter((p) => p !== null)
+      // Notes a step apart sit side by side, the upper one to the right, as a second is engraved.
+      notes.sort((p, q) => p.n - q.n || p.step - q.step)
+      const shifted = notes.map(() => false)
+      notes.forEach((p, i) => {
+        const below = notes[i - 1]
+        if (below && below.n === p.n && p.step - below.step === 1 && !shifted[i - 1]) shifted[i] = true
+      })
+      notes.forEach(({ h, geo, y, sign }, i) => {
+        const w = a.head
+        const space = geo.space
+        const dx = shifted[i] ? w : 0
+        h.el.style.transform = `translateX(${x}px)`
+        const layout = `${a.system}|${y.toFixed(1)}|${dx}|${sign}|${w.toFixed(1)}`
+        if (layout === h.layout) return
+        h.layout = layout
+        const part = (cls: string, style: Partial<CSSStyleDeclaration>, text = '') => {
+          const d = document.createElement('div')
+          d.className = cls
+          Object.assign(d.style, style)
+          d.textContent = text
+          return d
+        }
+        const parts = [part('played-head', { left: `${dx - w / 2}px`, top: `${y - space / 2}px`, width: `${w}px`, height: `${space}px` })]
+        const [top, bottom] = [geo.lines[0], geo.lines[4]]
+        for (let ly = top - space; ly >= y - space * 0.3; ly -= space) parts.push(part('played-ledger', { left: `${dx - w * 0.8}px`, top: `${ly}px`, width: `${w * 1.6}px` }))
+        for (let ly = bottom + space; ly <= y + space * 0.3; ly += space) parts.push(part('played-ledger', { left: `${dx - w * 0.8}px`, top: `${ly}px`, width: `${w * 1.6}px` }))
+        if (sign) parts.push(part('played-acc', { left: `${-w / 2 - space * 1.15}px`, top: `${y - space * 1.1}px`, fontSize: `${space * 2}px` }, sign))
+        h.el.replaceChildren(...parts)
+      })
+    }
+
+    const syncPlayed = () => {
+      showingPlayed = session.prefs.showPlayed
+      const on = showingPlayed && !!session.score
+      played.style.display = on ? '' : 'none'
+      if (!on) {
+        played.replaceChildren()
+        held.clear()
+        return
+      }
+      for (const [pitch, h] of held) {
+        if (session.held.has(pitch)) continue
+        // Let go: it fades out where it is, and a new press of the key starts a new note.
+        h.el.classList.add('gone')
+        held.delete(pitch)
+        window.setTimeout(() => h.el.remove(), 500)
+      }
+      for (const pitch of session.held.keys()) {
+        if (held.has(pitch)) continue
+        const el = document.createElement('div')
+        el.className = 'played-note'
+        played.append(el)
+        held.set(pitch, { el, layout: '' })
+      }
+      const engine = session.engine
+      if (engine && stops.length) {
+        const { a, x } = locate(engine.position)
+        placePlayed(a, x)
       }
     }
 
@@ -511,6 +676,10 @@ export function StaffView({ session }: { session: Session }) {
       session.on('frame', frame),
       session.on('wrong', showMiss),
       session.on('fingering', drawFingers),
+      session.on('played', syncPlayed),
+      session.on('change', () => {
+        if (session.prefs.showPlayed !== showingPlayed) syncPlayed()
+      }),
     ]
     render()
     return () => {
@@ -533,6 +702,7 @@ export function StaffView({ session }: { session: Session }) {
         <div className="read-mask" />
       </div>
       <div className="staff-cursor" ref={cursorRef} />
+      <div className="played-notes" ref={playedRef} aria-hidden />
       <div className="staff-marks" ref={marksRef} aria-live="polite" />
       <div className="cursor-hint" ref={hintRef} role="status" />
       <div className="book-nav" ref={navRef}>

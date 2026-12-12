@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import eltaniaIcon from '../../public/eltania-icon.svg'
 import cover from '../../public/grunewald.webp'
-import featured from '../featured.json'
-import { accessExpired, recordingUrl } from '../media'
+import { pickFeatured } from '../featuredPieces'
+import type { CatalogEntry } from '../library/catalog'
+import { starterPiece, type StartLevel } from '../library/recommend'
+import { accessExpired, fetchMedia } from '../media'
 import { ProgressStore, dayKey } from '../progress/store'
 import { scoreFileProblem } from '../score/scoreFile'
 import { GitHubIcon, LibraryIcon, OpenFileIcon, PauseIcon, PlayIcon } from './icons'
@@ -62,8 +64,12 @@ function clock(seconds: number) {
   return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0')
 }
 
+/** Grunewald or the Eltania Theme: picked once each time the page loads, so it stays put during a visit. */
+const featured = pickFeatured()
+
 export function Landing({ onPractice, onLibrary, onPath, onFile, onPiece }: {
-  onPractice: () => void
+  /** Opens the featured piece to practise. */
+  onPractice: (id: string) => void
   onLibrary: () => void
   onPath: (pathId: string) => void
   onFile: (file: File) => void
@@ -135,9 +141,27 @@ export function Landing({ onPractice, onLibrary, onPath, onFile, onPiece }: {
     }
   }, [retry])
 
+  // No history yet: a random piece from the library at the level chosen, in Wait mode.
+  const [starting, setStarting] = useState<StartLevel | null>(null)
+  const [startError, setStartError] = useState('')
+  async function startPlaying(level: StartLevel) {
+    setStarting(level)
+    setStartError('')
+    try {
+      const { pieces } = await (await fetchMedia('library/index.json')).json() as { pieces: CatalogEntry[] }
+      const piece = starterPiece(pieces, level)
+      if (!piece) throw new Error('No scores in the library.')
+      player.current?.pause()
+      onPractice(piece.id)
+    } catch (e) {
+      setStartError(e instanceof Error ? e.message : 'Can’t open the score library.')
+      setStarting(null)
+    }
+  }
+
   function openPractice() {
     player.current?.pause()
-    onPractice()
+    onPractice(featured.id)
   }
 
   function toggleRecording() {
@@ -188,25 +212,25 @@ export function Landing({ onPractice, onLibrary, onPath, onFile, onPiece }: {
         <LastPlayed disabled={!authorized} onFile={openFile} onPiece={(id) => {
           player.current?.pause()
           onPiece(id)
-        }} />
+        }} onStart={startPlaying} starting={starting} startError={startError} />
         <section className="feature" aria-labelledby="feature-title">
           <img src={cover} alt="" width="1800" height="1200" fetchPriority="high" />
           <div className="feature-content">
             <p className="feature-label">From the Eltania soundtrack</p>
-            <h1 id="feature-title">Grunewald</h1>
+            <h1 id="feature-title">{featured.title}</h1>
             <p className="feature-composer">By <a href={featured.composerUrl}>{featured.composer}</a></p>
-            <p className="feature-description">A 36-bar piano score based on the original soundtrack performance.</p>
+            <p className="feature-description">{featured.description}</p>
             <div className="feature-actions">
-              <button className="feature-primary" disabled={!authorized} onClick={openPractice}>Practice Grunewald <span aria-hidden="true">→</span></button>
+              <button className="feature-primary" disabled={!authorized} onClick={openPractice}>Practice {featured.title} <span aria-hidden="true">→</span></button>
               <button className="feature-secondary" disabled={!authorized} onClick={toggleRecording}>
                 {playing ? <PauseIcon /> : <PlayIcon />} {playing ? 'Pause recording' : 'Play recording'}
               </button>
             </div>
-            {authorized && <audio ref={player} src={recordingUrl} preload="none" hidden
+            {authorized && <audio ref={player} src={featured.recording} preload="none" hidden
               onDurationChange={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
               onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
               onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
-              onEnded={() => setPlaying(false)} onError={onRecordingError} aria-label="Grunewald original recording" />}
+              onEnded={() => setPlaying(false)} onError={onRecordingError} aria-label={`${featured.title} original recording`} />}
             {duration > 0 && <div className="recording-position">
               <span aria-hidden="true">{clock(time)}</span>
               <input aria-label="Recording position" aria-valuetext={clock(time) + ' of ' + clock(duration)}

@@ -5,6 +5,8 @@ export interface NoteInput {
   on: boolean
   /** performance.now() clock, as Web MIDI timestamps are. */
   time: number
+  /** When the page's handler began (performance.now()), for the latency trace. */
+  handled?: number
   source: Source
 }
 export type MidiStatus = 'unsupported' | 'asking' | 'denied' | 'no-device' | 'ready'
@@ -106,7 +108,7 @@ export class InputHub {
     const time = Math.abs(m.timeStamp - now) > 1000 ? now : m.timeStamp
     if (kind === 0x90 && d[2] > 0) {
       this.midiDown.add(d[1])
-      this.emit({ pitch: d[1], velocity: d[2], on: true, time, source: 'midi' })
+      this.emit({ pitch: d[1], velocity: d[2], on: true, time, handled: now, source: 'midi' })
     } else if (kind === 0x80 || kind === 0x90) {
       this.midiDown.delete(d[1])
       this.emit({ pitch: d[1], velocity: 0, on: false, time, source: 'midi' })
@@ -129,7 +131,7 @@ export class InputHub {
       if (e.repeat || this.keysDown.has(e.code)) return true
       const pitch = 12 * (this.octave + 1) + i
       this.keysDown.set(e.code, pitch)
-      this.emit({ pitch, velocity: 90, on: true, time: e.timeStamp, source: 'keys' })
+      this.emit({ pitch, velocity: 90, on: true, time: e.timeStamp, handled: performance.now(), source: 'keys' })
     } else {
       const pitch = this.keysDown.get(e.code)
       if (pitch === undefined) return true

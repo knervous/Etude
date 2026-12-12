@@ -119,4 +119,16 @@ describe('Etude media gate', () => {
     expect(audio.headers.get('Content-Encoding')).toBeNull()
     expect(audio.headers.get('Content-Length')).toBe('24')
   })
+
+  it('serves MEI scores, gzipped like MusicXML', async () => {
+    const { env, request } = fixture()
+    const score = '<mei>' + '<measure/>'.repeat(200) + '</mei>'
+    env.MEDIA.get = vi.fn(async () => ({ ...object, size: score.length, body: score, writeHttpMetadata: (h) => h.set('Content-Type', 'application/mei+xml') }))
+    siteverify()
+    const cookie = (await request('/api/access', verifyRequest)).headers.get('Set-Cookie').split(';')[0]
+    const response = await request('/media/library/chopin/op28-4.mei', { headers: { Cookie: cookie, 'Accept-Encoding': 'gzip' } })
+    expect(response.status).toBe(200)
+    expect(response.headers.get('Content-Encoding')).toBe('gzip')
+    expect(env.MEDIA.get).toHaveBeenCalledWith('etude/library/chopin/op28-4.mei', undefined)
+  })
 })

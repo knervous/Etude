@@ -1,0 +1,14 @@
+/* The keys being held, drawn faintly on the staff at the cursor (StaffView). */
+.played-notes { position: absolute; left: 0; top: 0; pointer-events: none; }
+.played-note { position: absolute; left: 0; top: 0; animation: played-in 80ms ease-out; transition: opacity 450ms ease-out; }
+.played-note.gone { opacity: 0; }
+.played-note > div { position: absolute; }
+.played-head { border-radius: 50%; background: color-mix(in srgb, var(--staff-cur, #2563eb) 60%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--staff-bg, #fff) 70%, transparent); transform: rotate(-20deg); }
+.played-ledger { height: 1.5px; margin-top: -0.75px; background: color-mix(in srgb, var(--staff-cur, #2563eb) 60%, transparent); }
+.played-acc { color: color-mix(in srgb, var(--staff-cur, #2563eb) 75%, transparent); line-height: 1; font-family: 'Bravura Text', 'Segoe UI Symbol', serif; }
+@keyframes played-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .played-note { animation: none; transition-duration: 1ms; } }
+
+/* Its switch, with the staff's zoom and layout controls: pressed while on, faint while off. */
+.played-button[aria-pressed='true'] { background: color-mix(in srgb, var(--staff-ink) 14%, transparent); color: var(--staff-cur, #2563eb); }
+.played-button[aria-pressed='false'] svg { opacity: .55; }

@@ -114,6 +114,8 @@ export interface Prefs {
   countIn: boolean
   /** Wait mode: show the keys when stuck (3 s, or after a wrong note). */
   hints: boolean
+  /** The keys being held, drawn faintly on the staff at the cursor: right-hand staff from middle C up. */
+  showPlayed: boolean
   /** Measured delay between hearing a note and the key press arriving, in ms. */
   latency: number
   /** Read-ahead drill: cover the music up to the next beat, two beats or the end of the bar. */
@@ -154,6 +156,7 @@ const defaultPrefs: Prefs = {
   metronome: false,
   countIn: true,
   hints: true,
+  showPlayed: true,
   latency: 0,
   readAhead: 'off',
   coach: true,
@@ -821,15 +824,40 @@ export class Session extends Emitter<Events> {
 
   /** While set, key presses go here instead of to the practice engine (the timing check uses it). */
   private capture: ((e: NoteInput) => void) | null = null
+  private tracer: ((e: NoteInput, posted: number) => void) | null = null
+  /** Keys sounding through the trace, let go when it closes. */
+  private traced = new Set<number>()
 
   setCapture(fn: ((e: NoteInput) => void) | null): void {
     this.capture = fn
+  }
+
+  /**
+   * While the latency trace is open, the player's notes only sound (whatever the MIDI sound setting) and are
+   * timed: `fn` is called straight after each is posted to the synth.
+   */
+  setTracer(fn: ((e: NoteInput, posted: number) => void) | null): void {
+    for (const pitch of this.traced) this.synth?.noteOff(ECHO_CHANNEL, pitch)
+    this.traced.clear()
+    this.tracer = fn
   }
 
   private onInput(e: NoteInput): void {
     if (!this.active) return
     if (this.capture) {
       if (e.on) this.capture(e)
+      return
+    }
+    if (this.tracer) {
+      if (!this.audioReady || !this.synth) return
+      if (!e.on) {
+        this.synth.noteOff(ECHO_CHANNEL, e.pitch)
+        this.traced.delete(e.pitch)
+      } else {
+        this.synth.noteOn(ECHO_CHANNEL, e.pitch, e.velocity)
+        this.tracer(e, performance.now())
+        this.traced.add(e.pitch)
+      }
       return
     }
     if (e.on) {

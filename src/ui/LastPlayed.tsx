@@ -1,7 +1,14 @@
 import { useState } from 'react'
+import type { StartLevel } from '../library/recommend'
 import { readRecent, timeAgo, type RecentPiece } from '../recent'
 import { OpenFileButton } from './OpenFile'
 import { Popover } from './Popover'
+
+const LEVELS: Array<[StartLevel, string, string]> = [
+  ['easy', 'Easy', 'Pick a piece at level 1 or 2'],
+  ['intermediate', 'Intermediate', 'Pick a piece at level 3'],
+  ['advanced', 'Advanced', 'Pick a piece at level 4 or 5, or try Chopin'],
+]
 
 const HistoryIcon = () => (
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -13,14 +20,33 @@ const HistoryIcon = () => (
  * The piece played last, to carry on with it, and the rest of the history in a dropdown. A file of the player's
  * own is not kept, so its entry asks for the file again.
  */
-export function LastPlayed({ disabled, onPiece, onFile }: {
+export function LastPlayed({ disabled, onPiece, onFile, onStart, starting, startError }: {
   disabled: boolean
   onPiece: (id: string) => void
   onFile: (file: File) => void
+  /** With no history yet: open a random piece from the library at a level. */
+  onStart: (level: StartLevel) => void
+  /** The level being opened, while the catalogue loads. */
+  starting: StartLevel | null
+  startError: string
 }) {
   const [recent] = useState(readRecent)
   const [now] = useState(() => Date.now())
-  if (!recent.length) return null
+  if (!recent.length) return (
+    <section className="last-played start-playing" aria-labelledby="start-playing-title">
+      <div className="last-played-text">
+        <b className="last-played-piece" id="start-playing-title">Pick a piece by level</b>
+        {startError && <span className="last-played-byline" role="alert">{startError}</span>}
+      </div>
+      <div className="last-played-actions start-levels" role="group" aria-labelledby="start-playing-title">
+        {LEVELS.map(([level, label, title]) => (
+          <button key={level} className={`start-level ${level}`} title={title} disabled={disabled || starting !== null} onClick={() => onStart(level)}>
+            {starting === level ? 'Picking a score…' : label}
+          </button>
+        ))}
+      </div>
+    </section>
+  )
   const [last, ...earlier] = recent
   const byline = (p: RecentPiece) => [p.file ? 'Your file' : p.composer, timeAgo(p.at, now)].filter(Boolean).join(' · ')
 

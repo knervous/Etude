@@ -6,6 +6,8 @@ import type { CmajorPiano } from './cmajorPiano'
 
 /** Channel for the player's own notes when they are echoed through the app. */
 export const ECHO_CHANNEL = 15
+/** SpessaSynth's worklet renders the mix to output 0 and each MIDI channel to an output of its own from this one. */
+const CHANNEL_OUTPUTS = 2
 
 /** The concert grand: Salamander Grand Piano, reduced by tools/build-grand-sf3.mjs. Its presets are the GM pianos 0 and 1. */
 const GRAND_BANK = 'soundfonts/SalamanderGrand.sf3'
@@ -196,6 +198,20 @@ export class Synth {
     this.pedals.set(channel, down)
     const synth = this.localSynth ?? this.synth
     synth?.controllerChange(channel, 64, down ? 127 : 0)
+  }
+
+  /** What plays the player's notes, for the latency trace. */
+  get soundName(): string {
+    if (this.localSynth instanceof WorkletSynthesizer) return 'your SoundFont'
+    if (this.localSynth) return 'the Cmajor piano'
+    return this.grandOn ? 'the concert grand' : 'the GeneralUser piano'
+  }
+
+  /** The node and output that carry the echo channel alone, for the latency trace (none for the Cmajor piano). */
+  echoTap(): { node: AudioNode; output: number } | null {
+    const s = this.localSynth ?? this.synth
+    if (!(s instanceof WorkletSynthesizer)) return null
+    return { node: (s as unknown as { worklet: AudioWorkletNode }).worklet, output: CHANNEL_OUTPUTS + ECHO_CHANNEL }
   }
 
   /** performance.now() time at which a sound scheduled for AudioContext time `at` reaches the speakers. */

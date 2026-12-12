@@ -9,6 +9,7 @@ import { BarStrip } from './ui/BarStrip'
 import { PedalLight } from './ui/PedalLight'
 import { Scrubber } from './ui/Scrubber'
 import { Calibration } from './ui/Calibration'
+import { LatencyTraceDialog } from './ui/LatencyTrace'
 import { KeyboardToggle, LoopChip, MetronomeToggle, Segmented, SettingsPanel, TempoControl } from './ui/Controls'
 import { HomeIcon, LibraryIcon, PauseIcon, PlayIcon, RestartIcon, SettingsIcon } from './ui/icons'
 import { Popover } from './ui/Popover'
@@ -79,7 +80,7 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
   const [indexError, setIndexError] = useState<string | null>(null)
   const [attempt, retryIndex] = useReducer((n: number) => n + 1, 0)
   const [shownSummary, setShownSummary] = useState<Summary | null>(null)
-  const [calibrating, setCalibrating] = useState(false)
+  const [calibrating, setCalibrating] = useState<'tap' | 'trace' | null>(null)
   const [fileNotice, setFileNotice] = useState<string | null>(null)
   // Once the player opens a file of their own, the featured piece no longer loads over it.
   const ownFile = useRef(!!file)
@@ -310,7 +311,7 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
           </button>
         )}
         <Popover label="Settings" button={<SettingsIcon />} className="settings-popover">
-          <SettingsPanel session={session} onCalibrate={() => setCalibrating(true)} />
+          <SettingsPanel session={session} onCalibrate={setCalibrating} />
         </Popover>
       </header>
 
@@ -393,7 +394,8 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
         </details>}
       </footer>
 
-      {calibrating && <Calibration session={session} onClose={() => setCalibrating(false)} />}
+      {calibrating === 'tap' && <Calibration session={session} onClose={() => setCalibrating(null)} />}
+      {calibrating === 'trace' && <LatencyTraceDialog session={session} onClose={() => setCalibrating(null)} />}
       {shownSummary && <SummaryPanel session={session} data={shownSummary} onClose={() => setShownSummary(null)}
         onPath={learningPaths.find((path) => path.id === pathId)?.steps.some((step) => step.id === shownSummary.pieceId)
           ? () => { setShownSummary(null); setLibraryOpen(true) }

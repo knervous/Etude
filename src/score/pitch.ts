@@ -39,6 +39,17 @@ export function diatonic(s: Spelled): number {
 
 const SIGN: Record<number, string> = { [-2]: '𝄫', [-1]: '♭', 0: '', 1: '♯', 2: '𝄪' }
 
+/**
+ * Where a key being played goes on a staff: how many steps (half staff spaces) above the line a clef names,
+ * and the sign it needs given the key signature (`accidentals` by letter, C = 0), '' when the key gives it.
+ */
+export function onStaff(pitch: number, clefPitch: number, accidentals: readonly number[]): { steps: number; letter: number; sign: string } {
+  const prefer: KeyPreference = accidentals.some((v) => v > 0) ? 'sharps' : accidentals.some((v) => v < 0) ? 'flats' : 'neutral'
+  const s = spell(pitch, prefer)
+  const sign = s.accidental === (accidentals[s.letter] ?? 0) ? '' : s.accidental === 0 ? '♮' : SIGN[s.accidental] ?? ''
+  return { steps: diatonic(s) - clefPitch, letter: diatonic(s), sign }
+}
+
 export function nameOf(s: Spelled): string {
   return `${LETTERS[s.letter]}${SIGN[s.accidental] ?? ''}${s.octave}`
 }

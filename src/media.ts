@@ -1,7 +1,6 @@
 import featured from './featured.json'
 
 export const featuredId = featured.id
-export const recordingUrl = '/media/recordings/grunewald.mp3'
 export const accessExpired = 'etude:access-expired'
 
 export async function fetchMedia(path: string, signal?: AbortSignal): Promise<Response> {

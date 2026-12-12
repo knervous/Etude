@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeMiss, diatonic, fromWritten, noteName, pitchClassName, spell } from './pitch'
+import { describeMiss, diatonic, fromWritten, noteName, onStaff, pitchClassName, spell } from './pitch'
 
 describe('pitch spelling', () => {
   it('names notes in the preferred spelling', () => {
@@ -31,4 +31,22 @@ it('names pitch classes by their written letter', () => {
   expect(pitchClassName(48, 'c')).toBe('C')
   expect(pitchClassName(70)).toBe('B♭')
   expect(pitchClassName(61, 'e')).toBe('C♯') // a written letter that cannot be right falls back to spelling
+})
+
+describe('a played key on the staff', () => {
+  const TREBLE_G = 32 // G4, the line a treble clef names
+  const BASS_F = 24 // F3, the line a bass clef names
+  const E_FLAT_MAJOR = [0, 0, -1, 0, 0, -1, -1]
+  it('counts steps from the line the clef names', () => {
+    expect(onStaff(67, TREBLE_G, [0, 0, 0, 0, 0, 0, 0])).toMatchObject({ steps: 0, sign: '' })
+    expect(onStaff(60, TREBLE_G, [0, 0, 0, 0, 0, 0, 0]).steps).toBe(-4)
+    expect(onStaff(57, BASS_F, [0, 0, 0, 0, 0, 0, 0]).steps).toBe(2)
+  })
+  it('writes a sign only where the key signature does not give it', () => {
+    expect(onStaff(63, TREBLE_G, E_FLAT_MAJOR).sign).toBe('')
+    expect(onStaff(64, TREBLE_G, E_FLAT_MAJOR).sign).toBe('♮')
+    expect(onStaff(61, TREBLE_G, E_FLAT_MAJOR).sign).toBe('♭')
+    expect(onStaff(66, TREBLE_G, [0, 0, 0, 1, 0, 0, 0]).sign).toBe('')
+    expect(onStaff(66, TREBLE_G, [0, 0, 0, 0, 0, 0, 0]).sign).toBe('♯')
+  })
 })

@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import basicSsl from '@vitejs/plugin-basic-ssl'
 import react from '@vitejs/plugin-react'
 import { createReadStream, readFileSync, statSync } from 'node:fs'
 import { extname, join } from 'node:path'
@@ -30,7 +31,7 @@ function localMedia(): Plugin {
       })
       server.middlewares.use('/media', (req, res) => {
         const path = (req.url ?? '/').split('?')[0]
-        const media = /^\/(library|soundfonts|recordings)\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:json|musicxml|mxl|sf3|mp3)$/
+        const media = /^\/(library|soundfonts|recordings)\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:json|musicxml|mxl|mei|sf3|mp3)$/
         const cmajorRuntime = /^\/soundfonts\/cmajor-piano\/(?:cmaj_api\/)?[A-Za-z0-9_-]+\.js$/
         if (!media.test(path) && !cmajorRuntime.test(path)) {
           res.writeHead(404).end()
@@ -72,14 +73,17 @@ function previewImage(): Plugin {
   }
 }
 
-export default defineConfig({
-  plugins: [react(), localMedia(), previewImage()],
+// The dev server is plain http on localhost:4480. Only `--mode lan` (npm run dev:lan) serves the local network, over
+// HTTPS with a self-signed certificate on a port of its own: a phone or tablet must reach the page as a secure origin
+// for Web MIDI, the synth's audio worklet and the hands' saved poses, and plain http on a LAN address is not one
+// (only localhost is). The two can run side by side, each with its own dependency cache.
+export default defineConfig(({ mode }) => ({
+  plugins: [react(), localMedia(), previewImage(), ...(mode === 'lan' ? [basicSsl({ name: 'etude-dev' })] : [])],
   optimizeDeps: { exclude: ['verovio'] },
   // Explicitly exclude the legacy public/soundfonts location from deploys.
   publicDir: false,
   build: { chunkSizeWarningLimit: 9000 },
   test: { environment: 'node' },
-  server: {
-    port: 4480
-  }
-})
+  ...(mode === 'lan' ? { cacheDir: 'node_modules/.vite-lan' } : {}),
+  server: mode === 'lan' ? { port: 4443, strictPort: true, host: true } : { port: 4480 },
+}))

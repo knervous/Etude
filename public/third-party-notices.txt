@@ -1875,3 +1875,15 @@ mhr-assets-v1-lod0.zip and mhr-assets-v1-common.zip from the v1.2.2 release.
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+First Editions of Fryderyk Chopin's Music (Chopin's solo piano works in the score library)
+------------------------------------------------------------------------------------------
+First Editions of Fryderyk Chopin's Music
+Copyright 2017-2021 The Fryderyk Chopin Institute (https://nifc.pl)
+Website: https://chopinscores.org
+Digital scores: https://github.com/pl-wnifc/humdrum-chopin-first-editions
+License: https://creativecommons.org/licenses/by/4.0
+
+Étude converts one first edition per work from Humdrum to MEI with Verovio. The conversion omits
+printed fingering, encoder notes, and highlight colors. Open Score credits in the studio for
+the edition and encoders for each piece.

@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import type { Prefs, Session } from '../session'
 import { DEFAULT_PANES, PANE_NAMES, ZOOM_MAX, ZOOM_MIN, zoomBy, zoomPercent, type LowerPane } from './layoutPrefs'
-import { BookIcon, PageIcon, StripIcon } from './icons'
+import { BookIcon, PageIcon, PlayedIcon, StripIcon } from './icons'
 import { StaffView } from './StaffView'
 
 /** − 100% + for the notation size. */
@@ -72,6 +72,20 @@ function LayoutControl({ session }: { session: Session }) {
   )
 }
 
+/** Whether the keys being held are drawn on the staff at the cursor. */
+function PlayedToggle({ session }: { session: Session }) {
+  const on = session.prefs.showPlayed
+  return (
+    <div className="layout-control on-paper">
+      <button type="button" className="played-button" aria-pressed={on} aria-label="Show what I play"
+        title={`Show held notes on the staff at the cursor (${on ? 'on' : 'off'})`}
+        onClick={() => session.setPrefs({ showPlayed: !on })}>
+        <PlayedIcon />
+      </button>
+    </div>
+  )
+}
+
 /** The staff with its own zoom and layout controls; Ctrl + wheel over it zooms too. */
 export function StaffPane({ session }: { session: Session }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -102,6 +116,7 @@ export function StaffPane({ session }: { session: Session }) {
       <div className="staff-tools">
         <ZoomControl session={session} className="on-paper" />
         <LayoutControl session={session} />
+        <PlayedToggle session={session} />
       </div>
     </div>
   )

@@ -24,6 +24,14 @@ export const KeysIcon = () => <Icon size={17}><rect x="2.5" y="5" width="19" hei
 export const PageIcon = () => <Icon size={15}><rect x="5" y="3" width="14" height="18" rx="1.5" /><path d="M8.5 8h7M8.5 12h7M8.5 16h7" /></Icon>
 export const BookIcon = () => <Icon size={15}><path d="M12 6.5c-2-1.6-5-2-8.5-1.5v14c3.5-.5 6.5-.1 8.5 1.5 2-1.6 5-2 8.5-1.5V5c-3.5-.5-6.5-.1-8.5 1.5z" /><path d="M12 6.5v13.5" /></Icon>
 export const StripIcon = () => <Icon size={15}><rect x="2" y="8" width="20" height="8" rx="1.5" /><path d="M5 12h14" /></Icon>
+/** What I play: a notehead on the cursor, across the staff. */
+export const PlayedIcon = () => (
+  <Icon size={15}>
+    <path d="M3 7.5h18M3 12h18M3 16.5h18" strokeWidth={1.3} opacity={0.5} />
+    <path d="M12 3v18" strokeWidth={1.6} opacity={0.65} />
+    <ellipse cx="12" cy="12" rx="4.2" ry="3" transform="rotate(-20 12 12)" fill="currentColor" stroke="none" />
+  </Icon>
+)
 /** Speeding up: the tempo rises after clean passes. */
 export const SpeedUpIcon = () => <Icon size={14}><path d="M4 17 10 11l4 4 6-6" /><path d="M15 9h5v5" /></Icon>
 /** The GitHub mark (Octicons, MIT; a GitHub trademark, used to link to the project's repository). */

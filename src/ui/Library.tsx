@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react'
+import { readRecent } from '../recent'
+import { ScoreSearch } from './ScoreSearch'
 import { dayKey, median, type PieceProgress } from '../progress/store'
 import { learningPaths } from '../learningPaths'
 import type { PieceEntry, PracticeSetup, Session } from '../session'
@@ -8,12 +10,9 @@ import { TechniquePanel } from './Technique'
 import { isTechnique, techniqueFor } from '../practice/technique'
 import { OpenFileButton } from './OpenFile'
 
-type Sort = 'difficulty' | 'composer' | 'title' | 'recent'
 export interface PickOptions extends PracticeSetup {
   pathId?: string
 }
-
-const fold = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
 
 function ago(t: number, now: number): string {
   const days = Math.round((new Date(dayKey(now)).getTime() - new Date(dayKey(t)).getTime()) / 86_400_000)
@@ -103,32 +102,10 @@ export function Library(props: {
   onClose: () => void
 }) {
   const { session, pieces, currentId, onPick, onFile, onClose, pathId, onPath, loading } = props
-  const [query, setQuery] = useState('')
-  const [source, setSource] = useState('all')
-  const [sort, setSort] = useState<Sort>('difficulty')
-  const sources = useMemo(() => [...new Set(pieces.map((p) => p.source))].sort(), [pieces])
   const progress = session.progress.all()
   const byId = useMemo(() => new Map(pieces.map((p) => [p.id, p])), [pieces])
   // The time the library opened: day boundaries and "3 days ago" stay put while it is open.
   const [now] = useState(() => Date.now())
-
-  const shown = useMemo(() => {
-    const words = fold(query).split(/\s+/).filter(Boolean)
-    const list = pieces.filter((p) => {
-      if (source !== 'all' && p.source !== source) return false
-      if (!words.length) return true
-      const hay = fold(`${p.title} ${p.composer} ${p.collection ?? ''}`)
-      return words.every((w) => hay.includes(w))
-    })
-    const last = (p: PieceEntry) => progress[p.id]?.lastPlayed ?? 0
-    const by = {
-      difficulty: (a: PieceEntry, b: PieceEntry) => (a.difficulty ?? 9) - (b.difficulty ?? 9) || a.title.localeCompare(b.title),
-      composer: (a: PieceEntry, b: PieceEntry) => a.composer.localeCompare(b.composer) || a.title.localeCompare(b.title),
-      title: (a: PieceEntry, b: PieceEntry) => a.title.localeCompare(b.title),
-      recent: (a: PieceEntry, b: PieceEntry) => last(b) - last(a) || a.title.localeCompare(b.title),
-    }[sort]
-    return list.sort(by)
-  }, [pieces, query, source, sort, progress])
 
   const today = dayKey(now)
   // Library pieces only: a file of the player's own cannot be opened again without the file.
@@ -138,50 +115,40 @@ export function Library(props: {
     .filter(([id]) => entryOf(id))
     .sort((a, b) => b[1].lastPlayed - a[1].lastPlayed)
     .slice(0, 4)
-  const daily = useMemo(() => dailySet(pieces, progress, today), [pieces, progress, today])
+  // Scores from the library; the technique exercises stay with practice.
+  const scores = useMemo(() => pieces.filter((p) => !isTechnique(p.id)), [pieces])
+  const [recentOpened] = useState(readRecent)
+  const daily = dailySet(scores, progress, today)
   const log = session.progress.dayLog()
   const streak = session.progress.streak(now)
   const todayMin = Math.round((log[today]?.ms ?? 0) / 60_000)
   const weekMin = Math.round(
     Array.from({ length: 7 }, (_, i) => log[dayKey(now - i * 86_400_000)]?.ms ?? 0).reduce((a, b) => a + b, 0) / 60_000,
   )
-  const home = !query
   const activePath = learningPaths.find((path) => path.id === pathId)
+  const [tab, setTab] = useState<'scores' | 'practice'>(activePath ? 'practice' : 'scores')
 
   return (
     <div className="overlay" onMouseDown={onClose}>
-      <div className="library" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="Library">
+      <div className="library" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="Library"
+        onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}>
         <header>
-          <input
-            autoFocus={!activePath}
-            type="search"
-            aria-label="Search scores"
-            placeholder="Search by title, composer, or collection"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && shown[0]) onPick(shown[0])
-              if (e.key === 'Escape') onClose()
-            }}
-          />
-          <select value={source} onChange={(e) => setSource(e.target.value)} aria-label="Source">
-            <option value="all">All sources</option>
-            {sources.map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
-          <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">
-            <option value="difficulty">Easiest first</option>
-            <option value="recent">Recently played</option>
-            <option value="composer">Composer</option>
-            <option value="title">Title</option>
-          </select>
+          <div className="library-tabs" role="tablist" aria-label="Library">
+            <button role="tab" id="library-tab-scores" aria-selected={tab === 'scores'} aria-controls="library-scores" onClick={() => setTab('scores')}>Scores</button>
+            <button role="tab" id="library-tab-practice" aria-selected={tab === 'practice'} aria-controls="library-practice" onClick={() => setTab('practice')}>Practice</button>
+          </div>
           <OpenFileButton className="chip open-file" onFile={onFile}><OpenFileIcon /> Open a score</OpenFileButton>
           <button className="icon-button" onClick={onClose} aria-label="Close"><CloseIcon /></button>
         </header>
-        <div className="library-body">
+        {tab === 'scores' && (
+          <div className="library-body scores" role="tabpanel" id="library-scores" aria-labelledby="library-tab-scores">
+            <ScoreSearch variant="panel" autoFocus pieces={scores} progress={progress} recent={recentOpened} currentId={currentId}
+              loading={loading} onPick={(p) => onPick(p)} />
+          </div>
+        )}
+        {tab === 'practice' && <div className="library-body" role="tabpanel" id="library-practice" aria-labelledby="library-tab-practice">
           {loading && <p className="count" role="status">Loading the score catalog…</p>}
-          {home && (
+          {(
             <section className="home">
               {activePath ? (
                 <PathDetail path={activePath} catalogue={byId} progress={progress} onBack={() => onPath(null)}
@@ -251,33 +218,9 @@ export function Library(props: {
                   </div>
                 </>
               )}
-              <h3>All pieces <small>{shown.length.toLocaleString()}</small></h3>
             </section>
           )}
-          {!home && <p className="count">{shown.length.toLocaleString()} pieces</p>}
-          <ul className="piece-list">
-            {shown.slice(0, 600).map((p) => {
-              const pr = progress[p.id]
-              return (
-                <li key={p.id} className={p.id === currentId ? 'current' : ''}>
-                  <button className="piece-row" onClick={() => onPick(p)}>
-                    <span className="title">{p.title}</span>
-                    <span className="composer">
-                      {p.composer}
-                      {p.collection ? <em> · {p.collection}</em> : null}
-                    </span>
-                    <span className="best">{pr ? (pr.best !== null ? `${pr.best}%` : 'started') : ''}</span>
-                    <span className="difficulty" title={p.difficulty ? `Difficulty ${p.difficulty} of 5` : 'Not rated'}>
-                      {p.difficulty ? '●'.repeat(p.difficulty) + '○'.repeat(5 - p.difficulty) : ''}
-                    </span>
-                    <span className="source">{p.source.replace(/ (catalogue|Corpus)$/, '')}</span>
-                  </button>
-                </li>
-              )
-            })}
-            {shown.length > 600 && <li className="more">Showing 600 of {shown.length} scores. Narrow your search to see more specific results.</li>}
-          </ul>
-        </div>
+        </div>}
       </div>
     </div>
   )

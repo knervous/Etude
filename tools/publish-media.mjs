@@ -20,17 +20,21 @@ if (!index.pieces.some((piece) => piece.id === 'eltania/grunewald')) {
 const files = [
   ...new Set(index.pieces.map(({ file }) => 'library/' + file)),
   'recordings/grunewald.mp3',
+  'recordings/eltania-theme.mp3',
   'soundfonts/GeneralUserGS.sf3',
+  // Built by tools/build-grand-sf3.mjs.
+  'soundfonts/SalamanderGrand.sf3',
 ]
 const types = {
   '.musicxml': 'application/vnd.recordare.musicxml+xml',
   '.mxl': 'application/vnd.recordare.musicxml',
+  '.mei': 'application/mei+xml',
   '.mp3': 'audio/mpeg',
   '.sf3': 'application/octet-stream',
   '.json': 'application/json',
 }
 for (const name of files) {
-  if (!/^(library|soundfonts|recordings)\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:musicxml|mxl|sf3|mp3)$/.test(name)) {
+  if (!/^(library|soundfonts|recordings)\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:musicxml|mxl|mei|sf3|mp3)$/.test(name)) {
     throw new Error('Unsupported R2 media path: ' + name)
   }
   if (!statSync(join(root, name)).isFile()) throw new Error('Missing media file: ' + name)

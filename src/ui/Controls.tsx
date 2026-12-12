@@ -171,7 +171,7 @@ function transposeLabel(n: number): string {
   return `${n > 0 ? 'Up' : 'Down'} ${Math.abs(n)} semitone${Math.abs(n) === 1 ? '' : 's'}`
 }
 
-export function SettingsPanel({ session, onCalibrate }: { session: Session; onCalibrate: () => void }) {
+export function SettingsPanel({ session, onCalibrate }: { session: Session; onCalibrate: (check: 'tap' | 'trace') => void }) {
   const soundFont = useRef<HTMLInputElement>(null)
   const { prefs, input } = session
   const set = (patch: Partial<Prefs>) => session.setPrefs(patch)
@@ -309,7 +309,8 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
         </p>
         <div className="row">
           <span className="label">Timing correction: <b className="value">{prefs.latency} ms</b></span>
-          <button className="small-button" onClick={onCalibrate}>Check timing…</button>
+          <button className="small-button" onClick={() => onCalibrate('tap')}>Check timing…</button>
+          <button className="small-button" onClick={() => onCalibrate('trace')} title="Measure the delay from a key press to sound">Trace delay…</button>
         </div>
         <p className="muted small">
           Play with A–; on your computer keyboard. W, E, T, Y, U, O, and P are the black keys. Use Z and X to change the octave (currently {input.octave}).
