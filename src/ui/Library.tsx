@@ -57,7 +57,7 @@ function PracticeChart({ session, now }: { session: Session; now: number }) {
   const today = days[days.length - 1]
   return (
     <figure className="practice-chart">
-      <figcaption>Practice minutes over the last 14 days</figcaption>
+      <figcaption>Practice time over the last 14 days</figcaption>
       <div className="cols" onPointerLeave={() => setHover(null)}>
         {days.map((d, i) => (
           <div key={d.t} className={`col ${i === days.length - 1 ? 'today' : ''}`} onPointerEnter={() => setHover(i)} tabIndex={0}
@@ -76,7 +76,7 @@ function PracticeChart({ session, now }: { session: Session; now: number }) {
       </div>
       <div className="axis" aria-hidden>
         <span>{new Date(days[0].t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</span>
-        <span>today{today.min ? '' : ': nothing yet'}</span>
+        <span>today{today.min ? '' : ': 0 min'}</span>
       </div>
       <table className="sr-only">
         <caption>Practice per day</caption>
@@ -155,8 +155,8 @@ export function Library(props: {
           <input
             autoFocus={!activePath}
             type="search"
-            aria-label="Search pieces"
-            placeholder="Search title, composer or collection"
+            aria-label="Search scores"
+            placeholder="Search by title, composer, or collection"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -176,7 +176,7 @@ export function Library(props: {
             <option value="composer">Composer</option>
             <option value="title">Title</option>
           </select>
-          <OpenFileButton className="chip open-file" onFile={onFile}><OpenFileIcon /> Open a file</OpenFileButton>
+          <OpenFileButton className="chip open-file" onFile={onFile}><OpenFileIcon /> Open a score</OpenFileButton>
           <button className="icon-button" onClick={onClose} aria-label="Close"><CloseIcon /></button>
         </header>
         <div className="library-body">
@@ -222,7 +222,7 @@ export function Library(props: {
                           <strong>{p.title}</strong>
                           <small>{p.composer}</small>
                           <span className="meta">
-                            {pr.best !== null ? <b>Best {pr.best}%</b> : <b>Not finished yet</b>}
+                            {pr.best !== null ? <b>Best {pr.best}%</b> : <b>No completed run</b>}
                             <span>{pr.passes.length} {pr.passes.length === 1 ? 'run' : 'runs'} · {ago(pr.lastPlayed, now)}</span>
                           </span>
                         </button>
@@ -235,7 +235,7 @@ export function Library(props: {
               {daily.pieces.length > 0 && (
                 <>
                   <h3>
-                    Today's sight-reading <small>Level {daily.level}. Three pieces you haven't played: read each once in Play mode, without stopping.</small>
+                    Today's sight-reading <small>Level {daily.level} · Read each piece once in Play mode and keep going if you miss a note.</small>
                   </h3>
                   <div className="cards">
                     {daily.pieces.map((p) => (
@@ -244,7 +244,7 @@ export function Library(props: {
                         <small>{p.composer}</small>
                         <span className="meta">
                           <span className="difficulty" title={`Difficulty ${p.difficulty} of 5`}>{'●'.repeat(p.difficulty ?? 0)}{'○'.repeat(5 - (p.difficulty ?? 0))}</span>
-                          <span>Read it ▸</span>
+                          <span>Sight-read ▸</span>
                         </span>
                       </button>
                     ))}
@@ -275,7 +275,7 @@ export function Library(props: {
                 </li>
               )
             })}
-            {shown.length > 600 && <li className="more">Showing 600 of {shown.length}. Search to narrow down.</li>}
+            {shown.length > 600 && <li className="more">Showing 600 of {shown.length} scores. Narrow your search to see more specific results.</li>}
           </ul>
         </div>
       </div>

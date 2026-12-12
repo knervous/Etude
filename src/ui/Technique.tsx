@@ -33,11 +33,10 @@ export function TechniquePanel({ progress, now, onPick }: {
       <button key={entry.id} className="card technique-card" onClick={() => onPick(entry, { mode: 'wait' })}>
         {label && <small>{label}</small>}
         <strong>{entry.title}</strong>
-        <span className="meta">{b !== null ? <b>Best {b}%</b> : <span>Not played yet</span>}<span>Practise ▸</span></span>
+        <span className="meta">{b !== null ? <b>Best {b}%</b> : <span>Not played yet</span>}<span>Practice ▸</span></span>
       </button>
     )
   }
-  const kind = KINDS.find((k) => k.kind === spec.kind)!
   const minor = spec.variant !== 'major'
   const keys = minor ? MINOR_KEYS : MAJOR_KEYS
   const entry = techniqueEntry(spec)
@@ -99,10 +98,10 @@ export function TechniquePanel({ progress, now, onPick }: {
         <div className="technique-go">
           <span className="technique-name">{entry.title}{b !== null ? ` · best ${b}%` : ''}</span>
           <button className="chip" onClick={() => onPick(entry, { mode: 'listen' })}>Listen</button>
-          <button className="chip primary" onClick={() => onPick(entry, { mode: 'wait' })}>Practise</button>
+          <button className="chip primary" onClick={() => onPick(entry, { mode: 'wait' })}>Practice</button>
         </div>
       </div>
-      <p className="technique-note">{kind.title}: {HOW[spec.kind]}</p>
+      <p className="technique-note">{HOW[spec.kind]}</p>
     </section>
   )
 }
@@ -132,12 +131,12 @@ function fit(s: TechniqueSpec): TechniqueSpec {
 }
 
 const HOW: Record<Kind, string> = {
-  five: 'five notes under five fingers, up and back, each hand from its tonic. Keep every finger curved and over its key.',
-  trills: 'alternate two neighbouring fingers for a bar, then the next pair. Keep the hand still and the fingers even.',
-  hanon: 'the same eight-note figure, a step higher each time, two octaves up and back. Lift each finger high and evenly.',
-  scale: 'the thumb passes under after the third or fourth finger; keep the hand level and the wrist loose as it moves along.',
-  chromatic: 'every key in turn: the third finger on black keys, the thumb on white ones (two fingers 1–2 where whites are neighbours).',
-  arpeggio: 'the notes of the triad through two octaves; let the hand and arm carry you as the thumb passes under.',
-  broken: 'the triad and its inversions, one hand shape each; move the hand as a unit between shapes.',
-  cadence: 'tonic, subdominant, tonic, dominant, tonic: move to the nearest notes of each chord.',
+  five: 'Start each hand on the tonic and keep one finger over each key as you play up and back.',
+  trills: 'Alternate two adjacent fingers for one bar before switching pairs. Keep the notes even.',
+  hanon: 'Play the eight-note pattern from each new starting note and keep the rhythm even.',
+  scale: 'Check the thumb crossings for your key and let your wrist follow the hand.',
+  chromatic: 'Use your middle finger on black keys and your thumb on white keys. Use fingers 1 and 2 for adjacent white keys.',
+  arpeggio: 'Let your arm follow your hand when the fingering calls for a thumb crossing.',
+  broken: 'Play each triad and its inversions one note at a time. Shift the whole hand between shapes.',
+  cadence: 'Look for common tones as you move through I–IV–I–V–I.',
 }

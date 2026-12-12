@@ -46,9 +46,9 @@ function CountIn({ session }: { session: Session }) {
 }
 
 const MODE_HINT: Record<Mode, string> = {
-  wait: 'Play the first note to start. The music waits for you at each note.',
-  play: 'Press Space and play along in time. Notes you miss turn red.',
-  listen: 'Press Space to listen. Follow the cursor and read ahead.',
+  wait: 'Play the first note whenever you’re ready.',
+  play: 'Press Space to start playing in time.',
+  listen: 'Press Space to hear the score.',
 }
 
 /** Opens a file of the player's own: read in the page and never uploaded. */
@@ -137,7 +137,7 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
         // The piece asked for (any exercise, listed or not), or Grunewald when there is none (or it has left the library).
         const asked = pieceId ? all.find((p) => p.id === pieceId) ?? techniqueFor(pieceId) : undefined
         const start = asked ?? data.pieces.find((p) => p.id === featuredId)
-        if (!start) throw new Error('Grunewald is unavailable in the library.')
+        if (!start) throw new Error('Can’t find Grunewald in the score library.')
         if (!ownFile.current && (session.piece?.id !== start.id || session.loading)) void session.load(start)
       })
       .catch((e: Error) => { if (!abort.signal.aborted) setIndexError(e.message) })
@@ -260,15 +260,15 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
           value={prefs.mode}
           onChange={(mode) => set({ mode })}
           options={[
-            ['wait', 'Wait', 'The music waits until you play the right notes'],
-            ['play', 'Play', 'Play along in time; grades early, late and missed notes'],
-            ['listen', 'Listen', 'Plays everything while you read'],
+            ['wait', 'Wait', 'Move on when you play the right notes'],
+            ['play', 'Play', 'Get feedback on your notes and timing'],
+            ['listen', 'Listen', 'Hear the score while you read'],
           ]}
         />
 
         <div className="who">
           {score && score.parts.length > 1 && (
-            <select className="part-select" aria-label="Part I play" title="The part you play; the others accompany you" value={session.partIndex} onChange={(e) => session.setPart(Number(e.target.value))}>
+            <select className="part-select" aria-label="Part to practice" title="Choose the part you want to practice" value={session.partIndex} onChange={(e) => session.setPart(Number(e.target.value))}>
               {score.parts.map((p) => (
                 <option key={p.index} value={p.index}>{p.name}</option>
               ))}
@@ -294,7 +294,7 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
           <button className="chip finish" onClick={() => {
             const s = session.finishRun()
             if (s) setShownSummary(s)
-          }} title="Done with this piece for now: save the run and see how it went">
+          }} title="Save this run and view your results">
             Finish
           </button>
         )}
@@ -305,7 +305,7 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
               set({ echo })
               if (echo) void session.enableAudio()
             }}
-            title="Play your MIDI keyboard through Étude">
+            title="Use Étude’s piano sound with your MIDI keyboard">
             MIDI sound {prefs.echo ? 'on' : 'off'}
           </button>
         )}
@@ -346,7 +346,7 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
           {fileNotice} <button onClick={() => setFileNotice(null)}>Dismiss</button>
         </div>}
         {session.audioError && !indexError && !session.error && (
-          <div className="banner audio-error" role="alert">Piano sound unavailable. {session.audioError}</div>
+          <div className="banner audio-error" role="alert">{session.audioError}</div>
         )}
         {engine && !engine.running && !session.finishedStats && !session.loading && (
           <div className="banner hint">{MODE_HINT[prefs.mode]}</div>
@@ -364,7 +364,7 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
         <span className="bar">Bar {label(measure)} <small>/ {score?.measures.length ?? 0}</small></span>
         {engine?.waiting && <span className="waiting">Waiting for you</span>}
         <PedalLight session={session} />
-        {session.tracking && <span className="tracking" title={session.lesson ? 'This lesson records your practice' : 'Recording runs and practice time (Settings → Practice)'}>● Tracking</span>}
+        {session.tracking && <span className="tracking" title={session.lesson ? 'Étude tracks practice for this lesson' : 'Track runs and practice time in Settings → Practice'}>● Tracking</span>}
         {stats && session.tracking && prefs.mode !== 'listen' && (
           <span className="stats">
             <b className="good" title="On time">✓ {stats.good}</b>
@@ -376,7 +376,7 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
         )}
         {session.tracking && session.passes.length > 0 && <span className="passes">Passes {session.passes.slice(-6).join(' · ')}%</span>}
         <span className="spacer" />
-        <span className={`midi ${midi.status}`} title="MIDI keyboard. Without one, computer keys A–; play C to E and Z/X change octave.">
+        <span className={`midi ${midi.status}`} title="Play with a MIDI keyboard or use the A–; keys. Z and X change the octave.">
           <i /> {midiText}
         </span>
         {piece?.composerUrl && <a className="credit" href={piece.composerUrl}>{piece.composer}</a>}

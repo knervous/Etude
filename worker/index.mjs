@@ -27,7 +27,7 @@ async function issueSession(token, env, hostname) {
     body: new URLSearchParams({ secret: env.TURNSTILE_SECRET_KEY, response: token }),
     signal: AbortSignal.timeout(8000),
   })
-  if (!result.ok) return json({ error: 'Verification is temporarily unavailable.' }, 503)
+  if (!result.ok) return json({ error: 'Can’t verify access right now. Try again in a moment.' }, 503)
   const check = await result.json()
   const expectedChallenge = check.hostname === env.TURNSTILE_HOSTNAME && check.action === ACTION
   // Siteverify's official dummy response has a synthetic hostname and no action.
@@ -36,7 +36,7 @@ async function issueSession(token, env, hostname) {
     env.TURNSTILE_SECRET_KEY === '1x0000000000000000000000000000000AA' &&
     check.metadata?.result_with_testing_key === true
   if (!check.success || (!expectedChallenge && !localTest)) {
-    return json({ error: 'Verification expired or could not be completed. Please try again.' }, 403)
+    return json({ error: 'Verification failed or expired. Try again.' }, 403)
   }
   const claim = (Math.floor(Date.now() / 1000) + SESSION_SECONDS) + '.' + crypto.randomUUID()
   const mac = await crypto.subtle.sign('HMAC', await signingKey(env.MEDIA_SESSION_SECRET), encoder.encode(claim))
@@ -49,7 +49,7 @@ async function issueSession(token, env, hostname) {
 
 async function access(request, env, url) {
   if (!env.TURNSTILE_SITE_KEY || !env.TURNSTILE_SECRET_KEY || !env.TURNSTILE_HOSTNAME || !env.MEDIA_SESSION_SECRET) {
-    return json({ error: 'The music vault is temporarily unavailable.' }, 503)
+    return json({ error: 'Scores and audio are temporarily unavailable.' }, 503)
   }
   if (request.method === 'GET') {
     return json({ authorized: await hasSession(request, env.MEDIA_SESSION_SECRET), siteKey: env.TURNSTILE_SITE_KEY })
@@ -57,7 +57,7 @@ async function access(request, env, url) {
   if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405, { Allow: 'GET, POST' })
   if (request.headers.get('Origin') !== url.origin) return json({ error: 'Forbidden.' }, 403)
   if (env.ACCESS_LIMITER && !(await env.ACCESS_LIMITER.limit({ key: request.headers.get('CF-Connecting-IP') ?? 'local' })).success) {
-    return json({ error: 'Too many verification attempts. Please wait a moment and try again.' }, 429)
+    return json({ error: 'Too many verification attempts. Wait a moment and try again.' }, 429)
   }
   // The token body is bounded even when the caller omits Content-Length.
   const reader = request.body?.pipeThrough(new TextDecoderStream()).getReader()
@@ -98,7 +98,7 @@ function byteRange(header, size) {
 
 async function media(request, env, path) {
   if (!env.MEDIA_SESSION_SECRET || !(await hasSession(request, env.MEDIA_SESSION_SECRET))) {
-    return json({ error: 'Verify access to the music vault.' }, 401)
+    return json({ error: 'Verify access to open scores or play recordings.' }, 401)
   }
   if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'Method not allowed.' }, 405, { Allow: 'GET, HEAD' })
   const key = path.slice('/media/'.length)
@@ -146,7 +146,7 @@ export default {
       return json({ error: 'Not found.' }, 404)
     } catch (error) {
       console.error('Etude request failed', url.pathname, error instanceof Error ? error.name : 'Error')
-      return json({ error: 'The music vault is temporarily unavailable.' }, 503)
+      return json({ error: 'Scores and audio are temporarily unavailable.' }, 503)
     }
   },
 }

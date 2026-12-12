@@ -14,7 +14,7 @@ export function OpenFileButton({ onFile, className, disabled, children }: {
   return (
     <>
       <button className={className} disabled={disabled} onClick={() => input.current?.click()}
-        title="Open a MusicXML, MXL, MEI, ABC or MIDI file from this device. The file is read here and not uploaded.">
+        title="Open a MusicXML, MXL, MEI, ABC, or MIDI file. It stays on this device.">
         {children}
       </button>
       <input ref={input} type="file" accept={SCORE_EXTENSIONS.join(',')} hidden tabIndex={-1} aria-hidden
@@ -81,8 +81,8 @@ export function FileDrop({ onFile, enabled = true }: { onFile: (file: File) => v
   return (
     <div className="file-drop" aria-hidden>
       <div>
-        <strong>Drop a score to open it</strong>
-        <span>MusicXML, MXL, MEI, ABC or MIDI. The file is read here and not uploaded.</span>
+        <strong>Drop your score here</strong>
+        <span>MusicXML, MXL, MEI, ABC, or MIDI. Your file stays on this device.</span>
       </div>
     </div>
   )

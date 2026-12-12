@@ -277,11 +277,11 @@ export default function HandsView({ session, roll = false }: { session: Session;
   return (
     <div className="hands-view" ref={hostRef}>
       <div className="view3d-tools" role="toolbar" aria-label="3D view">
-        <button type="button" onClick={() => sendRef.current?.({ type: 'resetCamera' })} title="Reset the camera (drag to turn it, scroll to zoom, right-drag to pan)" aria-label="Reset camera">
+        <button type="button" onClick={() => sendRef.current?.({ type: 'resetCamera' })} title="Reset camera. Drag to rotate, scroll to zoom, or right-drag to pan." aria-label="Reset camera">
           <ResetIcon />
         </button>
         <button type="button" aria-pressed={prefs.lockCamera} onClick={() => set({ lockCamera: !prefs.lockCamera })}
-          title={prefs.lockCamera ? 'Camera locked: it stays where it is while you play' : 'Lock the camera, so it stays where it is while you play'} aria-label="Lock camera">
+          title={prefs.lockCamera ? 'Unlock the camera to follow the score' : 'Keep the camera in its current position'} aria-label="Lock camera">
           <LockIcon shut={prefs.lockCamera} />
         </button>
         <KeyboardToggles session={session} roll={roll} three />

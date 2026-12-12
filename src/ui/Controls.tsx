@@ -85,7 +85,7 @@ export function KeyboardToggle({ session }: { session: Session }) {
   const on = session.prefs.keyboard
   return (
     <button className={`chip square ${on ? 'on' : ''}`} onClick={() => session.setPrefs({ keyboard: !on })} aria-pressed={on} aria-label="Keyboard"
-      title="A keyboard under the staff; its own switches add falling notes and hands">
+      title="Show the keyboard below the score">
       <KeysIcon />
     </button>
   )
@@ -130,19 +130,19 @@ export function LoopChip({ session }: { session: Session }) {
         <div className="menu">
           <button onClick={() => session.setLoop(here, end)}>
             <span>{name(here, end)}</span>
-            <small>4 bars from the cursor</small>
+            <small>From the current bar</small>
           </button>
-          {spots.length > 0 && <h4>Weak spots</h4>}
+          {spots.length > 0 && <h4>Lowest-scoring passages</h4>}
           {spots.map((s) => (
             <button key={s.from} onClick={() => session.setLoop(s.from, s.to)}>
               <span>{name(s.from, s.to)}</span>
               <small className={s.score < 70 ? 'bad' : 'close'}>{s.score}%</small>
             </button>
           ))}
-          <Switch checked={session.prefs.coach} onChange={(coach) => session.setPrefs({ coach })} hint="+5% after each clean pass, up to full tempo.">
-            Speed up as I get it
+          <Switch checked={session.prefs.coach} onChange={(coach) => session.setPrefs({ coach })} hint="Adds 5 percentage points, up to 100%.">
+            Raise tempo after a clean pass
           </Switch>
-          <p className="muted small">Or drag across the bar strip. [ and ] set the ends at the cursor; \ toggles.</p>
+          <p className="muted small">Drag across the bar strip to set a loop. Use [ and ] for the endpoints and \ to toggle the loop.</p>
         </div>
       </Popover>
     )
@@ -153,8 +153,8 @@ export function LoopChip({ session }: { session: Session }) {
         <LoopIcon /> {name(loop.from, loop.to)}
       </button>
       {session.prefs.mode !== 'listen' && (
-        <button className="coach" onClick={() => session.setPrefs({ coach: !session.prefs.coach })} aria-pressed={session.prefs.coach} aria-label="Speed up as I get it"
-          title={session.prefs.coach ? 'Speeding up as you get it: +5% after each clean pass, up to full tempo' : 'Speed up as I get it: +5% after each clean pass, up to full tempo'}>
+        <button className="coach" onClick={() => session.setPrefs({ coach: !session.prefs.coach })} aria-pressed={session.prefs.coach} aria-label="Raise tempo after a clean pass"
+          title={session.prefs.coach ? 'Turn off automatic tempo increases' : 'Raise the tempo by 5 percentage points after each clean pass, up to 100%'}>
           <SpeedUpIcon />
         </button>
       )}
@@ -179,10 +179,10 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
   const keyboard = prefs.view === 'roll' || prefs.keyboard
   const hands3d = keyboard && prefs.drawing === '3d' && prefs.showHands
   const midiText = {
-    unsupported: 'This browser has no Web MIDI. Use Chrome or Edge.',
-    asking: 'Asking for MIDI access…',
-    denied: 'MIDI access is blocked for this site.',
-    'no-device': 'No MIDI keyboard found. Plug one in by USB.',
+    unsupported: 'Use Chrome or Edge to connect a MIDI keyboard.',
+    asking: 'Waiting for MIDI permission…',
+    denied: 'Allow MIDI access in your browser and retry.',
+    'no-device': 'Connect a MIDI keyboard and retry.',
     ready: input.devices.join(', '),
   }[input.status]
   return (
@@ -197,7 +197,7 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
               label="Keyboard"
               value={prefs.drawing}
               onChange={(drawing) => set({ drawing })}
-              options={[['3d', '3D', 'A lit 3D keyboard you can turn; in the roll the notes slide down onto it and the hands can play them'], ['2d', '2D', 'A flat keyboard and falling notes: lighter on slower computers']]}
+              options={[['3d', '3D', 'Rotate or zoom the keyboard and show the hands'], ['2d', '2D', 'Use a flat keyboard with falling notes']]}
             />
           </div>
         )}
@@ -216,18 +216,18 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
         )}
         {hands3d && (
           <div className="row">
-            <span className="label" title="The drawn hands, and how far the suggested fingers may stretch">Hand size</span>
+            <span className="label" title="Set the reach used for the hands and suggested fingering">Hand size</span>
             <Segmented<Prefs['handSize']>
               label="Hand size"
               value={prefs.handSize}
               onChange={(handSize) => set({ handSize })}
-              options={[['small', 'Small', 'About 17.5 cm from wrist to fingertip; reaches an octave'], ['medium', 'Medium', 'About 18.5 cm; reaches a ninth'], ['large', 'Large', 'About 20 cm; reaches a tenth']]}
+              options={[['small', 'Small', '17.5 cm hand length, octave reach'], ['medium', 'Medium', '18.5 cm hand length, ninth reach'], ['large', 'Large', '20 cm hand length, tenth reach']]}
             />
           </div>
         )}
         {prefs.view === 'staff' && (
           <div className="row">
-            <span className="label">Notation colours</span>
+            <span className="label">Notation colors</span>
             <StaffThemePicker session={session} />
           </div>
         )}
@@ -236,7 +236,7 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
         <h4>Practice</h4>
         {session.score && (
           <div className="row">
-            <span className="label" title="Play the piece higher or lower: the score, its sound and the hands all move to the new key">Key</span>
+            <span className="label" title="Transpose the notation, playback, and hand positions">Key</span>
             <div className="stepper" role="group" aria-label="Transpose">
               <button type="button" className="chip" aria-label="Down a semitone" disabled={session.transpose <= -12 || session.loading} onClick={() => session.setTranspose(session.transpose - 1)}>−</button>
               <span className="stepper-value" aria-live="polite">{transposeLabel(session.transpose)}</span>
@@ -246,7 +246,7 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
           </div>
         )}
         <div className="row">
-          <span className="label" title="Covers the music as you play it, so your eyes stay ahead of your hands (R)">Read ahead</span>
+          <span className="label" title="Hide notes near the cursor to practice reading ahead (R)">Read ahead</span>
           <Segmented<Prefs['readAhead']>
             label="Read ahead"
             value={prefs.readAhead}
@@ -254,24 +254,24 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
             options={[['off', 'Off'], ['1', '1 beat'], ['2', '2 beats'], ['bar', 'Bar']]}
           />
         </div>
-        <Switch checked={prefs.track} onChange={(track) => set({ track })} hint="Records runs, best scores and practice time, and shows the running score. Finish shows how a run went. Learning-path lessons always track.">
-          Track my practice
+        <Switch checked={prefs.track} onChange={(track) => set({ track })} hint="Save runs, best scores, and practice time in this browser. Learning paths always track progress.">
+          Track practice
         </Switch>
-        <Switch checked={prefs.hints} onChange={(hints) => set({ hints })} hint="Wait mode: after 3 s or a wrong note, name the note and light its key. Hinted notes count half.">
-          Help when I'm stuck
+        <Switch checked={prefs.hints} onChange={(hints) => set({ hints })} hint="In Wait mode, show the note and key after three seconds or a wrong note. Notes played with a hint earn half credit.">
+          Show hints
         </Switch>
       </section>
       <section>
         <h4>Sound</h4>
-        <Switch checked={prefs.accompany} onChange={(accompany) => set({ accompany })} hint="The parts and hand you are not playing.">
-          Play the other parts
+        <Switch checked={prefs.accompany} onChange={(accompany) => set({ accompany })}>
+          Play accompaniment
         </Switch>
         <Switch checked={prefs.countIn} onChange={(countIn) => set({ countIn })} hint="One bar of clicks before Play and Listen.">
           Count in
         </Switch>
         <div className="instrument-picker">
           <strong>{session.instrument?.preset ?? 'Built-in piano'}</strong>
-          <p className="muted small">{session.instrument?.file ?? 'GeneralUser GS. Choose the concert grand, or import a local .sf2 or .sf3 instrument.'}</p>
+          <p className="muted small">{session.instrument?.file ?? 'GeneralUser GS'}</p>
           <input ref={soundFont} type="file" accept=".sf2,.sf3" aria-label="SoundFont file" hidden onChange={(event) => {
             const file = event.currentTarget.files?.[0]
             event.currentTarget.value = ''
@@ -280,11 +280,11 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
           <div className="instrument-actions">
             <button type="button" className="chip" disabled={session.instrumentLoading || session.instrument?.kind === 'grand'}
               aria-pressed={session.instrument?.kind === 'grand' || (prefs.grand && !session.audioReady)}
-              title="Salamander Grand Piano, a sampled Yamaha C5. Other parts and the clicks keep the built-in sounds. Remembered for next time."
+              title="Use the sampled Yamaha C5 for your part and save it as your default"
               onClick={() => void session.useLocalInstrument('grand')}>
               {session.grandProgress !== null
                 ? `Loading concert grand… ${Math.floor(session.grandProgress * 100)}%`
-                : prefs.grand && !session.audioReady ? 'Concert grand · loads with the sound'
+                : prefs.grand && !session.audioReady ? 'Concert grand selected'
                 : session.synth?.hasGrand ? 'Concert grand' : `Concert grand · ${GRAND_SIZE}`}
             </button>
             <button type="button" className="chip" disabled={session.instrumentLoading} onClick={() => soundFont.current?.click()}>
@@ -312,7 +312,7 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
           <button className="small-button" onClick={onCalibrate}>Check timing…</button>
         </div>
         <p className="muted small">
-          No keyboard? Computer keys A–; play C to E (W E T Y U O P are the black keys); Z and X shift the octave (now {input.octave}).
+          Play with A–; on your computer keyboard. W, E, T, Y, U, O, and P are the black keys. Use Z and X to change the octave (currently {input.octave}).
         </p>
       </section>
       <BackupSection session={session} />

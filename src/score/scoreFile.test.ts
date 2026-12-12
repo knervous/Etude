@@ -29,15 +29,15 @@ describe('scoreFileProblem', () => {
   it('accepts MIDI files, which are converted to notation, and marks them as converted', () => {
     expect(scoreFileProblem('song.mid', 10)).toBeNull()
     expect(scoreFileProblem('song.MIDI', 10)).toBeNull()
-    expect(localPiece('local/1', 'song.mid').credit).toMatch(/^Converted from MIDI/)
+    expect(localPiece('local/1', 'song.mid').credit).toMatch(/converts MIDI to notation/)
     expect(localPiece('local/2', 'song.musicxml').credit).toBeNull()
   })
 
   it('turns away other files, empty files and huge ones', () => {
-    expect(scoreFileProblem('notes.pdf')).toBe('notes.pdf is not a score Étude can open. Étude reads MusicXML, MXL, MEI, ABC and MIDI files.')
-    expect(scoreFileProblem('README')).toMatch(/not a score/)
+    expect(scoreFileProblem('notes.pdf')).toMatch(/notes\.pdf.*Choose a MusicXML, MXL, MEI, ABC, or MIDI file/)
+    expect(scoreFileProblem('README')).toMatch(/can’t open README/)
     expect(scoreFileProblem('a.musicxml', 0)).toBe('a.musicxml is empty.')
-    expect(scoreFileProblem('a.mxl', 51 * 1024 * 1024)).toMatch(/too large/)
+    expect(scoreFileProblem('a.mxl', 51 * 1024 * 1024)).toMatch(/50 MB file limit/)
   })
 
   it('reads extensions and titles from names', () => {

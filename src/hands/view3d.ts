@@ -430,7 +430,7 @@ class View {
       this.dirty = true
     }).catch((e: Error) => {
       rigs = null
-      this.fail(`Hand model unavailable: ${e.message}`)
+      this.fail(`Can’t load the 3D hands (${e.message})`)
     })
   }
 
@@ -503,15 +503,15 @@ class View {
         }
       }
     } else if (this.fingersShown) this.showFingers(null)
-    if (this.rendered) this.say(!handsOn || this.failed ? null : !hands ? 'Loading the hands…' : null)
+    if (this.rendered) this.say(!handsOn || this.failed ? null : !hands ? 'Loading hands…' : null)
     // The workers solve the positions ahead of the playhead; until they get there the hands are a quicker solve.
     // Until the whole plan is in, only the seconds about the playhead are planned: the hands are still being solved.
     const progress = this.progress
     const baking = progress?.key === this.asked && (!progress.whole || progress.done < progress.total) ? progress : null
     if (!handsOn || this.failed || !hands) this.status(null)
     // A new plan (another tempo, size or choice of fingers) is worked out while the old one goes on playing.
-    else if (this.planWait > 0 || this.pendingPlan) this.status('Choosing fingers')
-    else if (baking) this.status('Solving finger positions', baking.whole ? Math.floor((100 * baking.done) / baking.total) : null)
+    else if (this.planWait > 0 || this.pendingPlan) this.status('Planning fingering')
+    else if (baking) this.status('Preparing hand animation', baking.whole ? Math.floor((100 * baking.done) / baking.total) : null)
     else this.status(null)
     const plan = this.plan
     const spans = [

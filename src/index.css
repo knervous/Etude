@@ -75,7 +75,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .credit-list { max-width: 700px; line-height: 1.65; }
 .landing-learning { margin-block: 32px 38px; }
 .landing-learning h2, .library-paths h2, .learning-detail h2 { font: 400 clamp(30px, 3.8vw, 48px)/1.06 Georgia, serif; letter-spacing: -.04em; margin: 0; }
-.landing-learning > p { max-width: 52ch; color: var(--muted); font-size: 15px; line-height: 1.55; margin: 14px 0 22px; }
+.landing-learning > h2 { margin-bottom: 18px; }
 .learning-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .learning-card { display: grid; grid-template-rows: auto 1fr auto auto; gap: 8px; width: 100%; padding: 18px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); text-align: left; color: var(--muted); line-height: 1.45; }
 .learning-card:hover:not(:disabled) { background: var(--panel-2); border-color: #798d73; }

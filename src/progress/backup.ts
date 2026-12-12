@@ -55,17 +55,17 @@ export function backupFileName(now = new Date()): string {
 
 /** Reads a backup file, refusing anything that is not one. */
 export function readBackup(text: string): { backup: Backup } | { error: string } {
-  if (text.length > MAX_BYTES) return { error: 'This file is too large to be an Étude backup.' }
+  if (text.length > MAX_BYTES) return { error: 'This file exceeds the Étude backup size limit.' }
   let value: unknown
   try {
     value = JSON.parse(text)
   } catch {
-    return { error: 'This file is not an Étude backup (it is not JSON).' }
+    return { error: 'Choose the JSON file you exported from Étude.' }
   }
   const b = value as Partial<Backup> | null
-  if (!b || typeof b !== 'object' || b.format !== BACKUP_FORMAT) return { error: 'This file is not an Étude backup.' }
-  if (typeof b.version !== 'number' || b.version > BACKUP_VERSION) return { error: 'This backup was made by a newer version of Étude. Reload the page and try again.' }
-  if (!b.data || typeof b.data !== 'object' || Array.isArray(b.data)) return { error: 'This backup holds no data.' }
+  if (!b || typeof b !== 'object' || b.format !== BACKUP_FORMAT) return { error: 'Choose a backup exported from Étude.' }
+  if (typeof b.version !== 'number' || b.version > BACKUP_VERSION) return { error: 'This backup needs a newer version of Étude. Reload the page and try again.' }
+  if (!b.data || typeof b.data !== 'object' || Array.isArray(b.data)) return { error: 'This backup doesn’t contain any practice data or settings.' }
   const data: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(b.data)) {
     if (!KEY_RE.test(k)) return { error: `This backup has an entry Étude does not use (${k.slice(0, 40)}).` }

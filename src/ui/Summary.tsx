@@ -14,7 +14,7 @@ function TimingChart({ offsets, median }: { offsets: number[]; median: number | 
   }
   const max = Math.max(1, ...bins)
   const tendency =
-    median === null ? '' : Math.abs(median) < 20 ? 'Right on the beat.' : `You tend to play ${Math.abs(median)} ms ${median < 0 ? 'early' : 'late'}.`
+    median === null ? '' : Math.abs(median) < 20 ? 'Right on the beat.' : `Median timing: ${Math.abs(median)} ms ${median < 0 ? 'early' : 'late'}.`
   return (
     <figure className="timing">
       <div className="bins" aria-hidden>
@@ -53,7 +53,7 @@ function PedalSummary({ report, bar, label, onBar }: {
         {report.late > 0 && <> · {report.late} late</>}
         {report.missed > 0 && <> · {report.missed} missed</>}
         {' · '}held through {Math.round(report.held * 100)}% of the marked pedal
-        {report.blurred !== null && report.blurred > 0.05 && <> · down for {Math.round(report.blurred * 100)}% of the unpedalled passages</>}
+        {report.blurred !== null && report.blurred > 0.05 && <> · down for {Math.round(report.blurred * 100)}% of the passages without pedal marks</>}
       </p>
       {off.length > 0 && (
         <div className="cells">
@@ -108,10 +108,10 @@ export function SummaryPanel({ session, data, onClose, onPath }: { session: Sess
             <b>{accuracy ?? '–'}<small>%</small></b>
           </div>
           <div className="headline">
-            <h2>{isBest ? 'New personal best' : data.loop ? `Bars ${label(data.loop.from)}–${label(data.loop.to)}` : data.partial ? 'Your run so far' : 'Run-through complete'}</h2>
+            <h2>{isBest ? 'New personal best' : data.loop ? `Bars ${label(data.loop.from)}–${label(data.loop.to)}` : data.partial ? 'Practice so far' : 'Practice complete'}</h2>
             <p>
-              {data.part} · {data.mode === 'wait' ? 'Wait' : data.mode === 'play' ? 'Play along' : 'Listen'} · {tempo}% tempo
-              {previousBest !== null && !data.loop && <> · best before {previousBest}%</>}
+              {data.part} · {data.mode === 'wait' ? 'Wait' : data.mode === 'play' ? 'Play' : 'Listen'} · {tempo}% tempo
+              {previousBest !== null && !data.loop && <> · previous best {previousBest}%</>}
             </p>
             <ul className="counts">
               <li className="good">{stats.good} good</li>
@@ -134,7 +134,7 @@ export function SummaryPanel({ session, data, onClose, onPath }: { session: Sess
 
         {scored.length > 1 && (
           <div className="heat">
-            <h3>By bar <small>click a bar to loop it</small></h3>
+            <h3>Accuracy by bar <small>Select a bar to loop it</small></h3>
             <div className="cells">
               {scored.map(([m, acc]) => (
                 <button
@@ -156,7 +156,7 @@ export function SummaryPanel({ session, data, onClose, onPath }: { session: Sess
         <footer>
           {onPath && <button className="primary" onClick={onPath} autoFocus>View learning path</button>}
           <button className={onPath ? undefined : 'primary'} onClick={again} autoFocus={!onPath}>Play again</button>
-          {worst && worst[1] < 90 && <button onClick={loopWorst}>Loop bars {label(Math.max(0, worst[0] - 1))}–{label(Math.min((score?.measures.length ?? 1) - 1, worst[0] + 1))} (weakest)</button>}
+          {worst && worst[1] < 90 && <button onClick={loopWorst}>Loop bars {label(Math.max(0, worst[0] - 1))}–{label(Math.min((score?.measures.length ?? 1) - 1, worst[0] + 1))}</button>}
           {accuracy !== null && accuracy >= 90 && tempo < 150 && <button onClick={() => changeTempo(0.05)}>Faster: {tempo + 5}%</button>}
           {accuracy !== null && accuracy < 70 && tempo > 20 && <button onClick={() => changeTempo(-0.1)}>Slower: {tempo - 10}%</button>}
         </footer>

@@ -39,9 +39,9 @@ function turnstile(): Promise<Turnstile> {
     script.onload = () => {
       const widget = (window as Window & { turnstile?: Turnstile }).turnstile
       if (widget) resolve(widget)
-      else reject(new Error('Verification could not start.'))
+      else reject(new Error('Can’t start verification.'))
     }
-    script.onerror = () => reject(new Error('Verification could not load. Check your connection and try again.'))
+    script.onerror = () => reject(new Error('Can’t load verification. Check your connection and retry.'))
     document.head.append(script)
   }).catch((error: unknown) => {
     turnstileScript = undefined
@@ -53,7 +53,7 @@ function turnstile(): Promise<Turnstile> {
 async function checkAccess(signal?: AbortSignal, token?: string): Promise<AccessState> {
   const response = await fetch('/api/access', token ? { method: 'POST', body: token, signal } : { signal })
   const data = await response.json()
-  if (!response.ok) throw new Error(data.error ?? 'Verification is temporarily unavailable.')
+  if (!response.ok) throw new Error(data.error ?? 'Can’t verify access right now.')
   return data
 }
 
@@ -105,7 +105,7 @@ export function Landing({ onPractice, onLibrary, onPath, onFile, onPiece }: {
         setAuthorized(true)
         return
       }
-      if (!state.siteKey) throw new Error('Verification is temporarily unavailable.')
+      if (!state.siteKey) throw new Error('Can’t verify access right now.')
       const api = await turnstile()
       if (abort.signal.aborted || !challenge.current) return
       const id = api.render(challenge.current, {
@@ -124,8 +124,8 @@ export function Landing({ onPractice, onLibrary, onPath, onFile, onPiece }: {
             }
           }).catch((error: Error) => fail(error.message))
         },
-        'error-callback': () => fail('Verification could not complete. Please try again.'),
-        'expired-callback': () => fail('Verification expired. Please try again.'),
+        'error-callback': () => fail('Verification failed. Try again.'),
+        'expired-callback': () => fail('Verification expired. Try again.'),
       })
       dispose = () => api.remove(id)
     })().catch((error: Error) => fail(error.message))
@@ -150,12 +150,12 @@ export function Landing({ onPractice, onLibrary, onPath, onFile, onPiece }: {
     setAudioError('')
     if (audio.error) audio.load()
     void audio.play().catch((error: DOMException) => {
-      if (error.name !== 'AbortError') setAudioError('The recording could not play. Please try again.')
+      if (error.name !== 'AbortError') setAudioError('Can’t play this recording. Try again.')
     })
   }
 
   function onRecordingError() {
-    setAudioError('The recording could not load. Please try again.')
+    setAudioError('Can’t load this recording. Try again.')
     void checkAccess().then((state) => {
       if (!state.authorized) window.dispatchEvent(new Event(accessExpired))
     }).catch(() => undefined)
@@ -168,12 +168,12 @@ export function Landing({ onPractice, onLibrary, onPath, onFile, onPiece }: {
           <span className="brand-mark" aria-hidden="true">𝄞</span>
           <span className="brand-name">
             Étude
-            <a className="brand-note" href="https://github.com/knervous/Etude" title="Free forever: the code is on GitHub under MIT No Attribution">Free and open source</a>
+            <a className="brand-note" href="https://github.com/knervous/Etude" title="View the MIT-0 source on GitHub">Free and open source</a>
           </span>
         </div>
-        <nav aria-label="Main">
+        <nav aria-label="Main navigation">
           <OpenFileButton className="landing-library" disabled={!authorized} onFile={openFile}>
-            <OpenFileIcon /> Open a file
+            <OpenFileIcon /> Open a score
           </OpenFileButton>
           <button className="landing-library" disabled={!authorized} onClick={() => { player.current?.pause(); onLibrary() }}>
             <LibraryIcon /> Score library
@@ -194,8 +194,8 @@ export function Landing({ onPractice, onLibrary, onPath, onFile, onPiece }: {
           <div className="feature-content">
             <p className="feature-label">From the Eltania soundtrack</p>
             <h1 id="feature-title">Grunewald</h1>
-            <p className="feature-composer">Composed by <a href={featured.composerUrl}>{featured.composer}</a></p>
-            <p className="feature-description">Hear the original recording or open the score and play it yourself.</p>
+            <p className="feature-composer">By <a href={featured.composerUrl}>{featured.composer}</a></p>
+            <p className="feature-description">A 36-bar piano score based on the original soundtrack performance.</p>
             <div className="feature-actions">
               <button className="feature-primary" disabled={!authorized} onClick={openPractice}>Practice Grunewald <span aria-hidden="true">→</span></button>
               <button className="feature-secondary" disabled={!authorized} onClick={toggleRecording}>
@@ -221,13 +221,12 @@ export function Landing({ onPractice, onLibrary, onPath, onFile, onPiece }: {
               <div ref={challenge} />
               {error
                 ? <p className="feature-status" role="alert">{error} <button onClick={() => { setError(''); setRetry(retry + 1) }}>Retry</button></p>
-                : <p className="feature-status" role="status">Verifying access to scores and audio…</p>}
+                : <p className="feature-status" role="status">Checking access to the score library and audio…</p>}
             </div>}
           </div>
         </section>
         <section className="landing-learning" aria-labelledby="landing-paths-title">
           <h2 id="landing-paths-title">Learning paths</h2>
-          <p>Choose a skill to work on. Each path gives you an ordered playlist and tracks your progress.</p>
           <PathCards progress={progress.all()} disabled={!authorized} onChoose={(id) => {
             player.current?.pause()
             onPath(id)
@@ -236,14 +235,13 @@ export function Landing({ onPractice, onLibrary, onPath, onFile, onPiece }: {
         </section>
       </main>
       <footer className="landing-footer landing-width">
-        <nav className="footer-links" aria-label="Links">
+        <nav className="footer-links" aria-label="More from Étude">
           <a href="https://eltania.com/" onClick={() => player.current?.pause()}>
             <img src={eltaniaIcon} alt="" width="17" height="17" /> Play the Game
           </a>
           <a href="https://discord.gg/ptJxyejwXt">Discord</a>
-          <a href="https://www.verovio.org/">Notation by Verovio</a>
           <a href="https://github.com/knervous/Etude">
-            <GitHubIcon /> View the source
+            <GitHubIcon /> Source on GitHub
           </a>
         </nav>
         <Credits />

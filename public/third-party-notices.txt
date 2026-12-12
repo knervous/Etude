@@ -1662,19 +1662,17 @@ public/hand.glb is derived from MHR v1.2.2 (https://github.com/facebookresearch/
 and affiliates, licensed under the Apache License, Version 2.0 (text below). Assets used:
 mhr-assets-v1-lod0.zip and mhr-assets-v1-common.zip from the v1.2.2 release.
 
-Changes made for Etude (tools/build-hands-mhr.py, src/hands/rig.ts):
-- Kept only the right hand and lower forearm of the LOD0 rest-pose surface, in millimetres in a hand frame
-  centred on the wrist joint.
-- Re-rigged it on Etude's own skeleton (bone set, hierarchy, names and frames) placed at MHR's joint centres,
-  with MHR's finger flexion axes re-signed to Etude's convention.
+Étude's changes (tools/build-hands-mhr.py, src/hands/rig.ts):
+- Kept the right hand and lower forearm from the LOD0 rest pose, with the origin at the wrist joint.
+- Built a custom skeleton at the MHR joint centers and updated the finger flexion axes for Étude's rig.
 - Remapped MHR's skin weights to Etude's bones (forearm twist split three ways) and cut them to four
   influences per vertex.
 - Kept a vertex alpha fade at the forearm.
 - Mirrored the hand to make the left hand.
-- Added UVs and baked albedo, roughness and normal maps. Fine skin grain is derived from
+- Added UVs and baked albedo, roughness and normal maps. The fine skin grain comes from
   Human skin close-up.jpg by Montavius Howard (TongCreator), CC0 1.0:
   https://commons.wikimedia.org/wiki/File:Human_skin_close-up.jpg
-- At load time, stretched along and across the hand to the chosen hand size.
+- Resized the hand to match the selected length and width at load time.
 
                                  Apache License
                            Version 2.0, January 2004

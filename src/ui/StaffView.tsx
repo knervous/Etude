@@ -447,8 +447,8 @@ export function StaffView({ session }: { session: Session }) {
           const tip = document.createElementNS(SVG, 'title')
           const others = sf.choices.slice(0, sf.good).filter((f) => f !== sf.finger)
           const why = sf.source === 'user' ? 'your choice' : sf.source === 'printed' ? 'printed' : 'suggested'
-          const clash = sf.conflict ? ` The ${sf.conflict.from === 'user' ? 'chosen' : 'printed'} ${sf.conflict.finger} cannot be played with the notes around it.` : ''
-          tip.textContent = `Finger ${sf.finger} (${why}${others.length ? `; also good: ${others.join(', ')}` : ''}).${clash} Click to change, right-click to reset.`
+          const clash = sf.conflict ? ` The ${sf.conflict.from === 'user' ? 'chosen' : 'printed'} ${sf.conflict.finger} conflicts with the surrounding notes.` : ''
+          tip.textContent = `Finger ${sf.finger} (${why}${others.length ? ` · alternatives ${others.join(', ')}` : ''}).${clash} Click to change the finger or right-click to reset it.`
           t.append(tip)
           ;(group === b.head.closest('g.chord') ? parent : b.head.parentNode as Element).append(t)
         })

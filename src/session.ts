@@ -36,7 +36,7 @@ export type Hands = 'both' | 'right' | 'left'
 /** A technique exercise's score, written out (practice/technique.ts). */
 async function exercise(id: string): Promise<ArrayBuffer> {
   const bytes = techniqueBytes(id)
-  if (!bytes) throw new Error('This exercise is not one Étude knows how to write')
+  if (!bytes) throw new Error('Étude can’t generate this exercise.')
   return bytes
 }
 export interface PracticeSetup {
@@ -574,14 +574,14 @@ export class Session extends Emitter<Events> {
     this.emit('change', undefined)
     try {
       if (choice) {
-        if (!(await this.enableAudio()) || !this.synth) throw new Error('Enable the studio audio before changing instruments.')
+        if (!(await this.enableAudio()) || !this.synth) throw new Error('Enable sound before changing instruments.')
         if (choice === 'grand') {
           await this.synth.useGrandPiano((share) => {
             if (Math.floor(share * 100) === Math.floor((this.grandProgress ?? 0) * 100)) return
             this.grandProgress = share
             this.emit('change', undefined)
           })
-          this.instrument = { file: 'Salamander Grand Piano (Yamaha C5) for the piano parts and your keyboard', preset: 'Concert grand', kind: 'grand' }
+          this.instrument = { file: 'Salamander Grand Piano (Yamaha C5)', preset: 'Concert grand', kind: 'grand' }
         } else if (choice === 'cmajor') {
           await this.synth.useCmajorPiano()
           this.instrument = { file: 'Cmajor Piano example', preset: 'Cmajor Piano (Wasm)', kind: 'cmajor' }
@@ -660,7 +660,7 @@ export class Session extends Emitter<Events> {
       // No hashing outside a secure page (https or localhost).
     }
     if (!id) {
-      this.error = problem ?? `Could not open ${name}: this page cannot read files.`
+      this.error = problem ?? `Étude needs a secure connection to open ${name}.`
       this.emit('change', undefined)
       return
     }
@@ -701,9 +701,9 @@ export class Session extends Emitter<Events> {
       if (request.signal.aborted) return
       replaced = true
       const shift = setup?.transpose ?? this.progress.get(piece.id)?.settings?.transpose ?? 0
-      if (!loadInto(tk, data, piece.file, shift)) throw new Error(file ? 'Étude could not read it as MusicXML, MXL, MEI or ABC' : 'Verovio could not read this file')
+      if (!loadInto(tk, data, piece.file, shift)) throw new Error(file ? 'Check that the file contains a readable score.' : 'The notation reader couldn’t open this score.')
       const score = buildScore(tk)
-      if (!score.notes.length) throw new Error('No notes found in this score')
+      if (!score.notes.length) throw new Error('The score contains no playable notes.')
       // The player's own file: its title and composer as the score gives them.
       if (file) piece = localPiece(piece.id, piece.file, tk.getMEI())
       this.tk = tk
@@ -805,7 +805,7 @@ export class Session extends Emitter<Events> {
       if (tempo >= 1 - 1e-6) return 'Clean pass at full tempo'
       const next = Math.min(1, Math.round((tempo + 0.05) * 100) / 100)
       this.setPrefs({ tempo: next })
-      return `Clean pass: tempo ${pct(tempo)} → ${pct(next)}`
+      return `Clean pass · next tempo ${pct(next)}`
     }
     if (accuracy < 70) {
       this.roughPasses++
@@ -813,7 +813,7 @@ export class Session extends Emitter<Events> {
         this.roughPasses = 0
         const next = Math.max(0.3, Math.round((tempo - 0.05) * 100) / 100)
         this.setPrefs({ tempo: next })
-        return `Two rough passes: easing to ${pct(next)}`
+        return `Next tempo ${pct(next)} after two passes below 70%`
       }
     } else this.roughPasses = 0
     return null

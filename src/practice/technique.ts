@@ -33,7 +33,7 @@ export interface TechniqueSpec {
 
 export const KINDS: Array<{ kind: Kind; title: string; group: string; difficulty: number }> = [
   { kind: 'five', title: 'Five-finger pattern', group: 'Warm-ups', difficulty: 1 },
-  { kind: 'trills', title: 'Trills between neighbouring fingers', group: 'Warm-ups', difficulty: 2 },
+  { kind: 'trills', title: 'Trills between adjacent fingers', group: 'Warm-ups', difficulty: 2 },
   { kind: 'hanon', title: 'Hanon No. 1', group: 'Warm-ups', difficulty: 2 },
   { kind: 'scale', title: 'Scale', group: 'Scales', difficulty: 2 },
   { kind: 'chromatic', title: 'Chromatic scale', group: 'Scales', difficulty: 3 },
@@ -408,7 +408,7 @@ export function techniqueEntry(spec: TechniqueSpec): PieceEntry {
     source: 'Étude technique',
     sourceUrl: '',
     credit: null,
-    licence: 'Written by Étude',
+    licence: 'Étude exercise',
     file: `${id.replace('/', '-')}.mei`,
   }
 }

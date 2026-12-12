@@ -8,9 +8,9 @@ export const SCORE_EXTENSIONS = ['.musicxml', '.xml', '.mxl', '.mei', '.abc', '.
 /** Far above any real score; stops a wrong file from tying up the page. */
 export const MAX_SCORE_BYTES = 50 * 1024 * 1024
 export const LOCAL_PREFIX = 'local/'
-const READS = 'Étude reads MusicXML, MXL, MEI, ABC and MIDI files.'
+const READS = 'Choose a MusicXML, MXL, MEI, ABC, or MIDI file.'
 /** Shown with a piece made from a MIDI file, which holds only the notes played, so the notation is a best guess. */
-export const MIDI_CREDIT = 'Converted from MIDI by Étude: note lengths, staves and spelling are estimated'
+export const MIDI_CREDIT = 'Étude estimates note lengths, staff assignments, and pitch spelling when it converts MIDI to notation.'
 
 export function extensionOf(name: string): string {
   return /\.[^./\\]+$/.exec(name)?.[0].toLowerCase() ?? ''
@@ -20,9 +20,9 @@ export const isMidiFile = (name: string): boolean => /^\.midi?$/.test(extensionO
 
 /** Why a file cannot be opened, or null when it looks like a score. Size is checked when known. */
 export function scoreFileProblem(name: string, size?: number): string | null {
-  if (!SCORE_EXTENSIONS.includes(extensionOf(name))) return `${name} is not a score Étude can open. ${READS}`
+  if (!SCORE_EXTENSIONS.includes(extensionOf(name))) return `Étude can’t open ${name}. ${READS}`
   if (size === 0) return `${name} is empty.`
-  if (size !== undefined && size > MAX_SCORE_BYTES) return `${name} is too large to open (over ${MAX_SCORE_BYTES / 1024 / 1024} MB).`
+  if (size !== undefined && size > MAX_SCORE_BYTES) return `${name} exceeds the ${MAX_SCORE_BYTES / 1024 / 1024} MB file limit.`
   return null
 }
 

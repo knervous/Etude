@@ -29,13 +29,13 @@ export function PathCards({ progress, onChoose, disabled }: PathCardsProps) {
 export function PracticeRoutine({ today }: { today?: DayLog[string] }) {
   const minutes = Math.floor((today?.ms ?? 0) / 60_000)
   const goals = [
-    { title: 'Spend five minutes with a score', current: minutes, target: DAILY_PRACTICE_MINUTES, unit: ' min' },
-    { title: 'Finish one full practice pass', current: today?.fullPasses ?? 0, target: 1, unit: '' },
-    { title: 'Reach ' + PRACTICE_TARGET + '% in a full pass', current: today?.targetPasses ?? 0, target: 1, unit: '' },
+    { title: 'Practice for five minutes', current: minutes, target: DAILY_PRACTICE_MINUTES, unit: ' min' },
+    { title: 'Play a piece from start to finish', current: today?.fullPasses ?? 0, target: 1, unit: '' },
+    { title: 'Reach ' + PRACTICE_TARGET + '% accuracy on a full piece', current: today?.targetPasses ?? 0, target: 1, unit: '' },
   ]
   return (
     <section className="learning-routine" aria-labelledby="routine-title">
-      <h3 id="routine-title">Today’s practice routine</h3>
+      <h3 id="routine-title">Today’s practice</h3>
       <ul>
         {goals.map(({ title, current, target, unit }) => (
           <li key={title}>
@@ -70,10 +70,10 @@ export function PathDetail({ path, catalogue, progress, onBack, onPractice, onLi
         </div>
         <span>{complete} of {path.steps.length} complete</span>
       </div>
-      <p className="path-target">Finish a full pass in the listed mode at {PRACTICE_TARGET}% accuracy or higher. Use both hands for two-staff pieces.</p>
+      <p className="path-target">To complete a step, play the whole piece in the listed mode and score at least {PRACTICE_TARGET}%. Use both hands for two-staff scores.</p>
       {next && nextPiece && (
         <div className="learning-next">
-          <button className="chip on" onClick={() => onPractice(nextPiece, next)}>Practice next · {next.title}</button>
+          <button className="chip on" onClick={() => onPractice(nextPiece, next)}>Practice {next.title}</button>
           <button className="chip" onClick={() => onListen(nextPiece)}>Listen first</button>
         </div>
       )}
@@ -96,7 +96,7 @@ export function PathDetail({ path, catalogue, progress, onBack, onPractice, onLi
         })}
       </ol>
       <div className="path-routine">
-        <h3>How to practice this path</h3>
+        <h3>Practice routine</h3>
         <ol>{path.routine.map((step) => <li key={step}>{step}</li>)}</ol>
       </div>
     </section>

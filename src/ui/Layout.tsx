@@ -29,23 +29,23 @@ export function KeyboardToggles({ session, roll, three }: { session: Session; ro
   return (
     <>
       {!roll && (
-        <button type="button" aria-pressed={prefs.falling} onClick={() => set({ falling: !prefs.falling })} title="Notes fall onto the keys as they come (a piano roll)">Roll</button>
+        <button type="button" aria-pressed={prefs.falling} onClick={() => set({ falling: !prefs.falling })} title="Show notes falling toward the keys">Roll</button>
       )}
       {three && (
-        <button type="button" aria-pressed={prefs.showHands} onClick={() => set({ showHands: !prefs.showHands })} title="Hands play the music, with the finger for each note">Hands</button>
+        <button type="button" aria-pressed={prefs.showHands} onClick={() => set({ showHands: !prefs.showHands })} title="Show the hands and their suggested fingering">Hands</button>
       )}
       {notes && (
-        <button type="button" aria-pressed={prefs.noteNames} onClick={() => set({ noteNames: !prefs.noteNames })} title="Each falling note's name, as written">Names</button>
+        <button type="button" aria-pressed={prefs.noteNames} onClick={() => set({ noteNames: !prefs.noteNames })} title="Label falling notes with their written pitches">Names</button>
       )}
       {notes && (
         <button type="button" aria-pressed={prefs.keyLanes} onClick={() => set({ keyLanes: !prefs.keyLanes })}
-          title="Each key's lane up the roll, lit as its key is, so you see where the coming notes land">Lanes</button>
+          title="Show a lane above each piano key">Lanes</button>
       )}
       {hands && (
-        <button type="button" aria-pressed={prefs.seeThrough} onClick={() => set({ seeThrough: !prefs.seeThrough })} title="Draw the hands half transparent, to see the keys under them">See-through</button>
+        <button type="button" aria-pressed={prefs.seeThrough} onClick={() => set({ seeThrough: !prefs.seeThrough })} title="Show the keys through the hands">See-through</button>
       )}
       {!notes && (
-        <button type="button" aria-pressed={prefs.targets} onClick={() => set({ targets: !prefs.targets })} title="Light the keys of the next notes (off trains reading: the keys only show what you press)">Next keys</button>
+        <button type="button" aria-pressed={prefs.targets} onClick={() => set({ targets: !prefs.targets })} title="Highlight the keys for the next notes">Next keys</button>
       )}
     </>
   )
@@ -114,11 +114,11 @@ const THEMES: Array<[Prefs['staffTheme'], string, string, string]> = [
   ['night', 'Night: black, for a dim room', '#000000', '#e9dcc0'],
 ]
 
-/** Notation colours as small swatches of paper and ink. */
+/** Notation colors as small swatches of paper and ink. */
 export function StaffThemePicker({ session }: { session: Session }) {
   const { staffTheme } = session.prefs
   return (
-    <div className="theme-picker" role="radiogroup" aria-label="Notation colours">
+    <div className="theme-picker" role="radiogroup" aria-label="Notation colors">
       {THEMES.map(([theme, label, paper, ink]) => (
         <button key={theme} type="button" role="radio" aria-checked={staffTheme === theme} aria-label={label.split(':')[0]} title={label}
           className={staffTheme === theme ? 'on' : ''} onClick={() => session.setPrefs({ staffTheme: theme })}>
@@ -304,8 +304,8 @@ export function PipWindow({ session, stage, title, children }: { session: Sessio
       style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}>
       <div className="pip-bar" onPointerDown={drag('move')} onKeyDown={nudge} tabIndex={0} title="Drag to move (arrow keys nudge it)">
         <span className="pip-title">{title}</span>
-        <button type="button" onClick={() => session.setPrefs({ pipSwap: !pipSwap })} title="Swap: show this large and float the other pane" aria-label="Swap panes"><SwapIcon /></button>
-        <button type="button" onClick={() => session.setPrefs({ pip: false, pipSwap: false })} title="Dock it back under the staff" aria-label="Dock"><DockIcon /></button>
+        <button type="button" onClick={() => session.setPrefs({ pipSwap: !pipSwap })} title="Make this pane full size and float the other" aria-label="Swap panes"><SwapIcon /></button>
+        <button type="button" onClick={() => session.setPrefs({ pip: false, pipSwap: false })} title="Return to the split view" aria-label="Dock"><DockIcon /></button>
       </div>
       <div className="pip-body">{children}</div>
       <div className="pip-resize" onPointerDown={drag('size')} aria-hidden title="Drag to resize" />

@@ -27,7 +27,7 @@ export function BackupSection({ session }: { session: Session }) {
     a.remove()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
     setError(null)
-    setDone(`Saved ${a.download}`)
+    setDone(`Downloaded ${a.download}`)
   }
 
   const choose = async (f: File | undefined) => {
@@ -51,7 +51,7 @@ export function BackupSection({ session }: { session: Session }) {
       setError(`Could not save the imported data: ${(e as Error).message}`)
       return
     }
-    setDone('Imported. Reloading…')
+    setDone('Reloading with your imported data…')
     setTimeout(() => location.reload(), 400)
   }
 
@@ -60,7 +60,7 @@ export function BackupSection({ session }: { session: Session }) {
   return (
     <section className="backup">
       <h4>Your data</h4>
-      <p className="muted small">Progress and settings are kept in this browser: {describe(here)}. Move them to another computer with a backup file.</p>
+      <p className="muted small">Export a backup to take your practice history and settings to another device. This browser has {describe(here)}.</p>
       <div className="backup-actions">
         <button type="button" className="small-button" onClick={exportData}>Export backup</button>
         <button type="button" className="small-button" onClick={() => file.current?.click()}>Import backup…</button>
@@ -78,16 +78,15 @@ export function BackupSection({ session }: { session: Session }) {
             <span className="muted small">{describe(incoming)}</span>
           </p>
           <div className="backup-actions">
-            <button type="button" className="small-button primary" onClick={() => apply('merge')}
-              title="Keep everything here and add the backup: all runs from both, the better best scores, this computer's settings">
-              Merge with this browser
+            <button type="button" className="small-button primary" onClick={() => apply('merge')}>
+              Merge progress
             </button>
             <button type="button" className="small-button" onClick={() => apply('replace')} title="Replace this browser's progress and settings with the backup">
-              Replace
+              Replace data
             </button>
             <button type="button" className="link" onClick={() => setPending(null)}>Cancel</button>
           </div>
-          <p className="muted small">Merge keeps runs from both computers and this computer's settings (timing correction and sound belong to it). Replace makes this browser match the backup exactly.</p>
+          <p className="muted small">Merge adds the backup’s practice history and keeps your current settings. Replace data overwrites both history and settings.</p>
         </div>
       )}
       {error && <p className="backup-error" role="alert">{error}</p>}

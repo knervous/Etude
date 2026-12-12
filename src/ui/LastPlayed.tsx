@@ -48,7 +48,7 @@ export function LastPlayed({ disabled, onPiece, onFile }: {
           <button className="feature-primary" disabled={disabled} onClick={() => onPiece(last.id)}>Continue <span aria-hidden="true">→</span></button>
         )}
         {earlier.length > 0 && (
-          <Popover label="Recently played" buttonClass="landing-library history-button" className="history-popover"
+          <Popover label="Practice history" buttonClass="landing-library history-button" className="history-popover"
             button={<><HistoryIcon /> History</>}>
             <ul className="history-list">
               {earlier.map((p) => <li key={p.id}>{entry(p)}</li>)}

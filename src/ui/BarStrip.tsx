@@ -61,7 +61,7 @@ export function BarStrip({ session }: { session: Session }) {
     <div
       className="barstrip"
       role="slider"
-      aria-label="Bars: click to jump, drag to loop, click the loop to clear it"
+      aria-label="Score bars. Select a bar to jump or drag across bars to loop them."
       aria-valuemin={1}
       aria-valuemax={score.measures.length}
       aria-valuenow={current + 1}
@@ -103,7 +103,7 @@ export function BarStrip({ session }: { session: Session }) {
             key={m.id}
             className={`bar${inLoop ? ' in-loop' : ''}${i === current ? ' current' : ''}`}
             style={{ flexGrow: Math.max(next - m.startMs, 1) }}
-            title={`Bar ${barName(m)}${acc !== null ? ` · ${acc}% this pass` : ''}${past ? ` · ${past.score}% remembered (${past.attempts}×)` : ''}${inLoop && !drag ? ' · click to clear the loop' : ''}`}
+            title={`Bar ${barName(m)}${acc !== null ? ` · ${acc}% this pass` : ''}${past ? ` · ${past.score}% across ${past.attempts} attempts` : ''}${inLoop && !drag ? ' · click to clear the loop' : ''}`}
           >
             <span className="fill" style={{ background: colorFor(acc), height: live?.total ? `${(100 * done) / live.total}%` : 0 }} />
             {past && past.score < 90 && <span className="weak" style={{ background: colorFor(past.score) }} />}

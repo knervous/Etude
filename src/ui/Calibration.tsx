@@ -93,10 +93,9 @@ export function Calibration({ session, onClose }: { session: Session; onClose: (
         {phase === 'intro' && (
           <>
             <p>
-              You'll hear two lead-in clicks, then eight more. Play any key on your keyboard exactly with each of the eight. This measures how late
-              presses arrive compared with the sound, which depends on your speakers or headphones and on the keyboard connection.
+              After two lead-in clicks, press any key in time with each of the next eight clicks. Use the same keyboard and speakers or headphones you practice with.
             </p>
-            <p className="muted small">Current correction: {saved} ms. Use the same audio setup you use for practice.</p>
+            <p className="muted small">Current correction · {saved} ms</p>
           </>
         )}
         {phase !== 'intro' && (
@@ -115,8 +114,8 @@ export function Calibration({ session, onClose }: { session: Session; onClose: (
         {phase === 'done' && (
           <p>
             {result === null
-              ? `Only ${answered.length} of ${SCORED} taps were counted. Try again, playing on each click.`
-              : `Your presses arrive ${result} ms after the click${result < 0 ? ' (you played ahead)' : ''}. Etude will allow for ${clamp(result)} ms.`}
+              ? `Étude counted ${answered.length} of ${SCORED} taps. Try again and play on each click.`
+              : `Your taps were ${result === 0 ? 'on the beat' : `about ${Math.abs(result)} ms ${result < 0 ? 'early' : 'late'}`}. Suggested correction: ${clamp(result)} ms.`}
           </p>
         )}
         <footer>
