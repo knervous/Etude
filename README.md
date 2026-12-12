@@ -1,100 +1,86 @@
 # Étude
 
-Sight-reading and piano practice in the browser, with a MIDI keyboard or the computer keys. The staff stays in front and every note you play is graded against it. Under the staff, a keyboard can show the notes falling onto it and a pair of hands playing the part, with a suggested finger for each note.
+Étude is a free, open-source app for practicing piano from sheet music. Play on a MIDI keyboard or your computer keyboard to check your notes and timing, loop a difficult passage, or see which fingers the 3D hands use.
 
-[etude.eltania.com](https://etude.eltania.com) · [Source](https://github.com/knervous/Etude)
+[Open Étude](https://etude.eltania.com)
 
-![Grunewald on the staff, with the keyboard under it: notes falling onto the keys, key lanes, and both hands playing](docs/images/staff-and-hands.jpg)
+![Grunewald on the staff above a 3D keyboard with hands and falling notes](docs/images/staff-and-hands.jpg)
 
-## Why
+## Start practicing
 
-Most people who learn the piano practise alone, between lessons or without them. Three things are hard to get on your own:
+Browse the score library or start with the featured piece, which pairs the original Eltania recording with a piano score you can practice.
 
-- **Reading.** Falling-note apps are easy to play along with, but they train you to follow coloured bars, not to read the staff. Notation apps show the music but do not listen to you.
-- **Honest feedback.** Without a teacher, nobody tells you which notes were wrong, early or late, or which bars keep going wrong.
-- **Which finger, and how the hand moves.** The question beginners ask most is which finger plays which note, and how the hand gets from one position to the next.
+| Mode | What to do |
+|---|---|
+| **Wait** | Play the notes at your own pace. The cursor moves on when you play the right notes. |
+| **Play** | Start playback and keep time. The score marks early, late, and missed notes. |
+| **Listen** | Follow the notation while Étude plays the score. |
 
-Étude keeps the notation as the main view and listens through a MIDI keyboard. In Wait mode the music waits for the right notes, in Play mode it grades each note as good, early, late or missed, and in Listen mode it plays the piece while you read. Loops target the bars you miss and speed up as you get them. For how a passage sits under the hand, Étude suggests a finger for each note on the staff. It also draws hands that play those fingers on a 3D keyboard, planned from the notes and solved for a small, medium or large hand.
+- Drag across the bar strip to loop a passage. The loop can raise the tempo by five percentage points after a clean pass, up to 100%.
+- Turn on **Hands** above the 3D keyboard to watch the fingering. Click a suggested finger on the staff to try another and right-click to reset it.
+- Use a learning path for a sequence of pieces with suggested modes and tempos. Finish the whole piece in the listed mode with at least 80% accuracy to complete a step. Étude keeps path progress and daily practice totals in this browser.
+- Open a MusicXML, MXL, MEI, ABC, or MIDI file from your device. Étude reads it in the browser.
 
-![The 3D hands playing Grunewald as the notes fall onto the keys](docs/images/hands.gif)
+![The 3D hands playing Grunewald](docs/images/hands.gif)
 
-## Features
+## Keyboard, sound, and display
 
-- Modes: wait, play (good / early / late / missed), listen
-- Staff as page, book (two pages that turn as you play) or strip, with wrong-note ghosts, hints when stuck and a read-ahead mask (R)
-- A keyboard under the staff (toolbar), drawn in 3D or 2D, with switches for falling notes, hands, note names, key lanes, see-through hands, next keys and a camera lock; or the piano roll alone
-- Suggested fingers on the staff; choose your own on any note and the plan keeps them where it can
-- Transpose up or down by semitones: the score, the sound and the hands all move to the new key
-- Loops (drag across the bar strip, or pick a weak spot) with a coach that adds 5% after each clean pass
-- Library: OpenTiles and OpenScore Lieder scores, the Grunewald transcription, and technique: five-finger patterns, scales, arpeggios, cadences, Hanon and trills, in every key and rhythm
-- Open your own MusicXML, MXL, MEI, ABC or MIDI files; they are read in the browser and not uploaded
-- Learning paths, a daily routine, opt-in practice tracking, backup export and import
-- Built-in piano (GeneralUser GS), the Salamander concert grand, or a local SoundFont; sustain pedal; latency check
-- Hands and part select, tempo 20–150%, metronome, count-in
+Use Chrome or Edge for Web MIDI. Étude plays connected keyboards through its piano by default. Turn off **MIDI sound** if you want to hear your keyboard’s own sound. On a computer keyboard, use `A W S E D F T G Y H U J K O L P ;` to play from C to E in the next octave. Use `Z` and `X` to change the octave.
+
+Under **Settings → Sound**, choose the built-in GeneralUser GS piano, the Salamander concert grand, or **Import SoundFont** to open an `.sf2` or `.sf3` file. Étude uses an imported SoundFont for the current page. For timing and sustain, use the timing check and the pedal report.
+
+The staff has page, book, and strip layouts. Add a 2D or 3D keyboard below it or switch to the piano roll. Choose a part or one hand at a time, transpose by semitones, or set the tempo from 20% to 150%. Turn on practice tracking under **Settings → Practice** to save runs outside learning paths. Use **Your data** to export or import a backup.
 
 <p>
-  <img src="docs/images/piano-roll.jpg" alt="The piano roll close up: both hands, note names and key lanes" width="49%">
-  <img src="docs/images/learning-paths-and-technique.jpg" alt="The library: learning paths and technique exercises" width="49%">
+  <img src="docs/images/piano-roll.jpg" alt="Piano roll with note names and two hands over the keys" width="49%">
+  <img src="docs/images/learning-paths-and-technique.jpg" alt="Learning paths and technique exercises in the library" width="49%">
 </p>
 
-## Using it
-
-Grunewald is always featured on the landing page. **Play recording** plays Eltania's published mix after a click. **Practice Grunewald** opens a 36-bar, two-staff transcription of the REAPER piano MIDI, with simplified durations for reading. The studio's Listen mode plays the score through the GeneralUser sound pack.
-
-Learning paths open an ordered playlist with a suggested mode and starting tempo for each piece. A full pass at 80% accuracy or higher completes the step. The daily routine and path progress are saved in the current browser.
-
-The studio plays connected MIDI keyboards through its piano by default. Toggle **MIDI sound** in the toolbar if your keyboard has built-in sound. In **Settings → Sound**, **Import SoundFont** selects a local `.sf2` or `.sf3` instrument for the current page. Étude chooses its standard piano preset when present, or the first melodic preset. The file stays in your browser and is discarded on reload.
-
-No MIDI keyboard? The computer keys `A W S E D F T G Y H U J K O L P ;` play C to E, and `Z`/`X` change the octave.
-
-## Keys
+## Shortcuts
 
 | Key | Action |
 |---|---|
-| Space | play / pause |
-| Enter | restart |
-| ← → | bar |
-| ↑ ↓ | tempo ±5% |
-| 1 2 3 | both / right / left |
-| `[` `]` `\` | loop start / end / toggle |
-| M | metronome |
-| R | read-ahead |
-| − = 0 | notation size smaller / larger / 100% |
-| `/` | library |
+| Space | Play or pause |
+| Enter | Restart |
+| ← and → | Go to the previous or next bar |
+| ↑ and ↓ | Change tempo by five percentage points |
+| 1, 2, and 3 | Practice both hands, right hand, or left hand |
+| `[`, `]`, and `\` | Set the loop start, set the loop end, or toggle the loop |
+| M | Toggle the metronome |
+| R | Cycle through read-ahead settings |
+| −, =, and 0 | Make notation smaller, make it larger, or reset it to 100% |
+| `/` | Open the library |
 
 ## Contributing
 
-Bugs and ideas go to [GitHub Issues](https://github.com/knervous/Etude/issues). To run Étude locally, see how it is built, or deploy it, read [DEVELOPMENT.md](DEVELOPMENT.md).
+[Report a bug or suggest a change](https://github.com/knervous/Etude/issues). See [DEVELOPMENT.md](DEVELOPMENT.md) for local setup, architecture, and Cloudflare deployment.
 
-## Licence
+## License and credits
 
-Étude's own code is released under [MIT No Attribution](LICENSE) (MIT-0). You may use, copy, change and share it for any purpose, with no conditions, not even keeping a notice. The licence covers Étude's code only. The components and assets below keep their own licences. The Grunewald composition and recording, the Eltania mark and the cover photograph are not included.
+[MIT No Attribution](LICENSE) (MIT-0) covers Étude’s code. Third-party components and assets carry their own licenses. The soundtrack compositions and recordings, Eltania mark, and cover photograph fall outside the code license.
 
-## Sources and licences
+[Paul Johnson / knervous](https://github.com/knervous) composed and recorded the featured Eltania music. Étude crops [A Goddard’s cover photograph](https://www.pexels.com/photo/high-angle-shot-of-a-piano-s-keys-7196914/) under the [Pexels license](https://www.pexels.com/license/). See [third-party notices](public/third-party-notices.txt) for the full credits.
 
-| Source | Used for | Licence |
+| Source | Used for | License |
 |---|---|---|
-| [OpenTiles catalogue](https://github.com/KunalGehlot/OpenTiles/tree/main/catalogue) | scores (MusicXML) | CC0 |
-| [OpenScore Lieder](https://github.com/OpenScore/Lieder) | scores (MXL) | CC0 |
-| [GeneralUser GS](https://www.schristiancollins.com/generaluser.php) by S. Christian Collins, as shipped by [SpessaSynth](https://github.com/spessasus/SpessaSynth/tree/master/soundfonts) | built-in sounds (SF3) | GeneralUser GS licence |
-| [Salamander Grand Piano](https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html) by Alexander Holm, reduced and compressed for Étude | concert grand (SF3) | CC-BY 3.0 |
-| [Momentum Human Rig](https://github.com/facebookresearch/MHR) by Meta Platforms, Inc., re-rigged and adapted for Étude (`public/hand.glb`) | the hands | Apache-2.0 |
-| [Human skin close-up](https://commons.wikimedia.org/wiki/File:Human_skin_close-up.jpg) by Montavius Howard (TongCreator) | skin texture detail on the hands | CC0 |
-| [Verovio](https://www.verovio.org/) by the RISM Digital Center and contributors | engraving | LGPL-3.0 |
-| [SpessaSynth](https://github.com/spessasus/SpessaSynth) | sound | Apache-2.0 |
+| [OpenTiles](https://github.com/KunalGehlot/OpenTiles/tree/main/catalogue) and [OpenScore Lieder](https://github.com/OpenScore/Lieder) | MusicXML and MXL scores | CC0 |
+| [GeneralUser GS](https://www.schristiancollins.com/generaluser.php) by S. Christian Collins, via [SpessaSynth](https://github.com/spessasus/SpessaSynth/tree/master/soundfonts) | Built-in sound pack | GeneralUser GS license |
+| [Salamander Grand Piano](https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html) by Alexander Holm | Concert grand. Étude uses a reduced, compressed SF3. | CC BY 3.0 |
+| [Momentum Human Rig](https://github.com/facebookresearch/MHR) by Meta Platforms, Inc. | Base model for Étude’s custom 3D hand rig | Apache-2.0 |
+| [Human skin close-up](https://commons.wikimedia.org/wiki/File:Human_skin_close-up.jpg) by Montavius Howard (TongCreator) | Fine skin texture on the hands | CC0 |
+| [Verovio](https://www.verovio.org/) by the RISM Digital Center and contributors | Music notation | LGPL-3.0 |
+| [SpessaSynth](https://github.com/spessasus/SpessaSynth) | SoundFont playback | Apache-2.0 |
 | [three.js](https://threejs.org/) | 3D keyboard and hands | MIT |
-| [React](https://react.dev/) | interface | MIT |
-| [fflate](https://github.com/101arrowz/fflate) | compression | MIT |
-| [AssemblyScript](https://www.assemblyscript.org/) standard library, compiled into `src/hands/kernel.wasm` | finger solve | Apache-2.0 (with MIT and Sun notices for its maths) |
-| [Octicons](https://github.com/primer/octicons) GitHub mark, linking to this repository | home page | MIT; a GitHub trademark |
-
-The full notices bundled with the site are in [public/third-party-notices.txt](public/third-party-notices.txt), linked from **Credits and licenses** on the home page. The Grunewald cover is a photograph by A Goddard, cropped for the landing page ([original](https://www.pexels.com/photo/high-angle-shot-of-a-piano-s-keys-7196914/), [Pexels license](https://www.pexels.com/license/)). The Grunewald composition and recording are by Paul Johnson / knervous for Eltania.
+| [React](https://react.dev/) | Interface | MIT |
+| [fflate](https://github.com/101arrowz/fflate) | Compression | MIT |
+| [AssemblyScript](https://www.assemblyscript.org/) standard library | WebAssembly finger solver | Apache-2.0 with MIT and Sun math notices |
+| [Octicons](https://github.com/primer/octicons) | GitHub icon | MIT. The mark is a GitHub trademark. |
 
 ### Research behind the hands
 
-The hand model uses published measurements and models. Each is cited in the code where it is used (`src/hands`):
+The [hand code](src/hands) cites the measurements and models it uses.
 
-- **Finger choice:** Parncutt et al. (1997), Jacobs (2001), Balliauw et al. (2017), Nakamura et al. (2020).
-- **Body size:** ANSUR II (2012) hand lengths and shoulder breadth.
-- **Joints and fingertips:** Crisco et al. (2015) for the thumb's CMC joint, and Furuya et al. (2011) for how fingers move together. Serina et al. (1997) and Pawluk & Howe (1999) for the fingertip pad, Ortmann (1929) for the pianist's hand.
-- **Movement:** Flash & Hogan (1985) for minimum-jerk motion, Zhu et al. (2013) for the finger's arc between keys, and Goebl & Palmer (2008, 2013) for keystroke timing and the hand's posture.
+- **Finger choice** draws on Parncutt et al. (1997), Jacobs (2001), Balliauw et al. (2017), and Nakamura et al. (2020).
+- **Hand size and shoulder breadth** use ANSUR II (2012).
+- **Joints and fingertips** draw on Crisco et al. (2015) for the thumb joint, Furuya et al. (2011) for finger coordination, Serina et al. (1997) and Pawluk & Howe (1999) for fingertip pads, and Ortmann (1929) for the pianist’s hand.
+- **Movement** draws on Flash & Hogan (1985) for minimum-jerk motion, Zhu et al. (2013) for travel between keys, and Goebl & Palmer (2008, 2013) for keystroke timing and posture.
