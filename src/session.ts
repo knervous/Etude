@@ -210,7 +210,7 @@ export class Session extends Emitter<Events> {
   loading = false
   error: string | null = null
   audioError: string | null = null
-  instrument: { file: string; preset: string; kind: 'soundfont' | 'cmajor' | 'grand' } | null = null
+  instrument: { file: string; preset: string; kind: 'soundfont' | 'cmajor' | 'grand' | 'coopiano' } | null = null
   instrumentLoading = false
   instrumentError: string | null = null
   /** Share of the concert grand downloaded while it loads, otherwise null. */
@@ -569,7 +569,7 @@ export class Session extends Emitter<Events> {
     return this.playbackRequest !== null
   }
 
-  async useLocalInstrument(choice?: File | 'cmajor' | 'grand'): Promise<void> {
+  async useLocalInstrument(choice?: File | 'cmajor' | 'grand' | 'coopiano'): Promise<void> {
     if (this.instrumentLoading) return
     this.instrumentError = null
     this.instrumentLoading = true
@@ -588,6 +588,9 @@ export class Session extends Emitter<Events> {
         } else if (choice === 'cmajor') {
           await this.synth.useCmajorPiano()
           this.instrument = { file: 'Cmajor Piano example', preset: 'Cmajor Piano (Wasm)', kind: 'cmajor' }
+        } else if (choice === 'coopiano') {
+          await this.synth.useCoopiano()
+          this.instrument = { file: 'coopiano by Peter Cooper (WebCLAP)', preset: 'coopiano', kind: 'coopiano' }
         } else {
           const preset = await this.synth.importSoundFont(choice)
           this.instrument = { file: choice.name, preset, kind: 'soundfont' }
@@ -604,6 +607,17 @@ export class Session extends Emitter<Events> {
     } finally {
       this.instrumentLoading = false
       this.grandProgress = null
+      this.emit('change', undefined)
+    }
+  }
+
+  /** Opens coopiano's own panel in a picture-in-picture window. Call from a click. */
+  async openPianoPanel(): Promise<void> {
+    this.instrumentError = null
+    try {
+      await this.synth?.openPianoPanel()
+    } catch (error) {
+      this.instrumentError = (error as Error).message
       this.emit('change', undefined)
     }
   }
@@ -629,6 +643,7 @@ export class Session extends Emitter<Events> {
 
   setPart(index: number): void {
     this.partIndex = index
+    this.synth?.studio.setPractised(index)
     this.rememberSettings()
     this.engine?.configure({ practise: this.practiseStaves() })
     this.synth?.silence()
@@ -790,6 +805,7 @@ export class Session extends Emitter<Events> {
 
   private applyPrograms(): void {
     if (!this.synth || !this.score) return
+    this.synth.studio.setParts(this.score.parts.map((p) => ({ index: p.index, name: p.name, program: p.program, channel: channelForPart(p.index) })), this.partIndex)
     for (const p of this.score.parts) this.synth.program(channelForPart(p.index), p.program)
     this.synth.program(ECHO_CHANNEL, 0)
   }

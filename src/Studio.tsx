@@ -13,6 +13,7 @@ import { LatencyTraceDialog } from './ui/LatencyTrace'
 import { KeyboardToggle, LoopChip, MetronomeToggle, Segmented, SettingsPanel, TempoControl } from './ui/Controls'
 import { HomeIcon, LibraryIcon, PauseIcon, PlayIcon, RestartIcon, SettingsIcon } from './ui/icons'
 import { Popover } from './ui/Popover'
+import { StudioDialog } from './ui/StudioDialog'
 import { Library } from './ui/Library'
 import { RollPane } from './ui/RollView'
 import { PaneDivider, PipWindow, StaffPane } from './ui/Layout'
@@ -80,7 +81,8 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
   const [indexError, setIndexError] = useState<string | null>(null)
   const [attempt, retryIndex] = useReducer((n: number) => n + 1, 0)
   const [shownSummary, setShownSummary] = useState<Summary | null>(null)
-  const [calibrating, setCalibrating] = useState<'tap' | 'trace' | null>(null)
+  /** The open dialog of the settings. While one is open, the computer keyboard only plays notes. */
+  const [calibrating, setCalibrating] = useState<'tap' | 'trace' | 'studio' | null>(null)
   const [fileNotice, setFileNotice] = useState<string | null>(null)
   // Once the player opens a file of their own, the featured piece no longer loads over it.
   const ownFile = useRef(!!file)
@@ -310,6 +312,11 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
             MIDI sound {prefs.echo ? 'on' : 'off'}
           </button>
         )}
+        {import.meta.env.DEV && (
+          <button className="chip" onClick={() => setCalibrating('studio')} title="Mixer and effects for everything Étude plays (local development only)">
+            Studio
+          </button>
+        )}
         <Popover label="Settings" button={<SettingsIcon />} className="settings-popover">
           <SettingsPanel session={session} onCalibrate={setCalibrating} />
         </Popover>
@@ -396,6 +403,7 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
 
       {calibrating === 'tap' && <Calibration session={session} onClose={() => setCalibrating(null)} />}
       {calibrating === 'trace' && <LatencyTraceDialog session={session} onClose={() => setCalibrating(null)} />}
+      {calibrating === 'studio' && <StudioDialog session={session} onClose={() => setCalibrating(null)} />}
       {shownSummary && <SummaryPanel session={session} data={shownSummary} onClose={() => setShownSummary(null)}
         onPath={learningPaths.find((path) => path.id === pathId)?.steps.some((step) => step.id === shownSummary.pieceId)
           ? () => { setShownSummary(null); setLibraryOpen(true) }

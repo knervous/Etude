@@ -46,8 +46,8 @@ export class CmajorPiano {
     }
   }
 
-  connect(): void {
-    this.output.connect(this.context.destination)
+  connect(destination: AudioNode = this.context.destination): void {
+    this.output.connect(destination)
   }
 
   disconnect(): void {

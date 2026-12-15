@@ -15,6 +15,7 @@ export function Credits() {
         <p>The studio uses <a href="https://threejs.org/">three.js</a> for the keyboard and hands. Étude adapts the <a href="https://github.com/facebookresearch/MHR">Momentum Human Rig</a> by Meta Platforms, Inc. (<a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a>) with a custom rig.</p>
         <p>Skin texture detail from <a href="https://commons.wikimedia.org/wiki/File:Human_skin_close-up.jpg">Human skin close-up</a> by Montavius Howard (TongCreator), <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a>.</p>
         {import.meta.env.DEV && <p>Local Cmajor Piano example by <a href="https://cmajor.dev/docs/Examples/Piano/">Cmajor Software Ltd</a>, with samples recorded by Philip Meehan. <a href="https://github.com/cmajor-lang/cmajor/blob/main/LICENSE.md">Cmajor licensing</a></p>}
+        {import.meta.env.DEV && <p>Local WebCLAP plugins: <a href="https://github.com/peterc/coopiano">coopiano</a> by Peter Cooper and <a href="https://github.com/Signalsmith-Audio/basics">Signalsmith Basics</a> by Geraint Luff, built with the <a href="https://github.com/andremichelle/open-webclap">open-webclap</a> ports by André Michelle, whose test host Étude's CLAP host is adapted from; and <a href="https://www.airwindows.com">Airwindows</a> effects by Chris Johnson, through <a href="https://github.com/baconpaul/airwin2rack">Airwindows Consolidated</a> by Paul Walker and contributors. All MIT.</p>}
         <p><a href={notices}>Third-party license notices</a></p>
       </div>
     </details>

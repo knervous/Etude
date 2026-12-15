@@ -171,7 +171,7 @@ function transposeLabel(n: number): string {
   return `${n > 0 ? 'Up' : 'Down'} ${Math.abs(n)} semitone${Math.abs(n) === 1 ? '' : 's'}`
 }
 
-export function SettingsPanel({ session, onCalibrate }: { session: Session; onCalibrate: (check: 'tap' | 'trace') => void }) {
+export function SettingsPanel({ session, onCalibrate }: { session: Session; onCalibrate: (dialog: 'tap' | 'trace') => void }) {
   const soundFont = useRef<HTMLInputElement>(null)
   const { prefs, input } = session
   const set = (patch: Partial<Prefs>) => session.setPrefs(patch)
@@ -290,6 +290,20 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
             <button type="button" className="chip" disabled={session.instrumentLoading} onClick={() => soundFont.current?.click()}>
               {session.instrumentLoading && session.grandProgress === null ? 'Loading instrument…' : 'Import SoundFont'}
             </button>
+            {import.meta.env.DEV && (
+              <button type="button" className="chip" disabled={session.instrumentLoading || session.instrument?.kind === 'coopiano'}
+                aria-pressed={session.instrument?.kind === 'coopiano'}
+                title="Peter Cooper's physically modeled piano, as a WebCLAP plugin (local development only)"
+                onClick={() => void session.useLocalInstrument('coopiano')}>
+                coopiano
+              </button>
+            )}
+            {import.meta.env.DEV && session.instrument?.kind === 'coopiano' && (
+              <button type="button" className="chip" title="Open coopiano's own panel in a window that stays on top"
+                onClick={() => void session.openPianoPanel()}>
+                coopiano panel
+              </button>
+            )}
             {session.instrument && (
               <button type="button" className="chip" disabled={session.instrumentLoading} onClick={() => void session.useLocalInstrument()}>
                 Use built-in piano

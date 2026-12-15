@@ -5,6 +5,7 @@ import { createReadStream, readFileSync, statSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
+import { configDefaults } from 'vitest/config'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const types: Record<string, string> = {
@@ -16,6 +17,9 @@ const types: Record<string, string> = {
   '.mid': 'audio/midi',
   '.mp3': 'audio/mpeg',
   '.sf3': 'application/octet-stream',
+  '.wasm': 'application/wasm',
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css',
   '.js': 'text/javascript',
 }
 
@@ -33,7 +37,9 @@ function localMedia(): Plugin {
         const path = (req.url ?? '/').split('?')[0]
         const media = /^\/(library|soundfonts|recordings)\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:json|musicxml|mxl|mei|sf3|mp3)$/
         const cmajorRuntime = /^\/soundfonts\/cmajor-piano\/(?:cmaj_api\/)?[A-Za-z0-9_-]+\.js$/
-        if (!media.test(path) && !cmajorRuntime.test(path)) {
+        // WebCLAP bundles: module.wasm and the plugin's page, scripts and styles.
+        const webclap = /^\/soundfonts\/webclap\/(?:[A-Za-z0-9_-]+\/)+[A-Za-z0-9_-]+\.(?:wasm|html|js|css)$/
+        if (!media.test(path) && !cmajorRuntime.test(path) && !webclap.test(path)) {
           res.writeHead(404).end()
           return
         }
@@ -83,7 +89,8 @@ export default defineConfig(({ mode }) => ({
   // Explicitly exclude the legacy public/soundfonts location from deploys.
   publicDir: false,
   build: { chunkSizeWarningLimit: 9000 },
-  test: { environment: 'node' },
+  // .sources holds checkouts of other projects, with test files of their own.
+  test: { environment: 'node', exclude: [...configDefaults.exclude, '.sources/**'] },
   ...(mode === 'lan' ? { cacheDir: 'node_modules/.vite-lan' } : {}),
   server: mode === 'lan' ? { port: 4443, strictPort: true, host: true } : { port: 4480 },
 }))

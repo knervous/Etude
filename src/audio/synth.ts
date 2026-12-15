@@ -3,6 +3,9 @@ import processorUrl from 'spessasynth_lib/dist/spessasynth_processor.min.js?url'
 import { fetchMedia } from '../media'
 import { studioAudioContext, unlockStudioAudio } from './context'
 import type { CmajorPiano } from './cmajorPiano'
+import type { Coopiano } from './coopiano'
+import { FxChain } from './fxChain'
+import { Studio } from './studio'
 
 /** Channel for the player's own notes when they are echoed through the app. */
 export const ECHO_CHANNEL = 15
@@ -17,9 +20,28 @@ export const GRAND_SIZE = '~18 MB'
 /** SoundFont synth (SpessaSynth in an AudioWorklet). Created lazily on the first user gesture. */
 export class Synth {
   readonly ctx = studioAudioContext()
+  /** Everything the synths play meets here, or the studio's strips, then goes through the master effects. */
+  private readonly bus = this.ctx.createGain()
+  /** The master fader, after the master effects. */
+  private readonly master = this.ctx.createGain()
   private synth: WorkletSynthesizer | null = null
-  private localSynth: WorkletSynthesizer | CmajorPiano | null = null
+  private localSynth: WorkletSynthesizer | CmajorPiano | Coopiano | null = null
   private cmajorPiano: CmajorPiano | null = null
+  private coopiano: Coopiano | null = null
+  /** The master effects, between the bus and the speakers (local development only for now). */
+  readonly fx: FxChain
+  /** Strips, sends and buses before the master, usually set up from a DAWproject (local development only for now). */
+  readonly studio: Studio
+
+  constructor() {
+    this.master.connect(this.ctx.destination)
+    this.fx = new FxChain(this.ctx, this.bus, this.master)
+    this.studio = new Studio(this.ctx, this.bus, this.fx, this.master, ECHO_CHANNEL)
+    this.studio.onRoute = () => {
+      this.wire()
+      this.restoreChannels()
+    }
+  }
   private loading: Promise<void> | null = null
   private programs = new Map<number, number>()
   /** Sustain by channel, sent again when a bank change resets the channels. */
@@ -47,11 +69,15 @@ export class Synth {
           this.ctx.audioWorklet.addModule(processorUrl),
         ])
         synth = new WorkletSynthesizer(this.ctx)
-        synth.connect(this.ctx.destination)
         await synth.soundBankManager.addSoundBank(bank, 'main')
         await synth.isReady
         this.synth = synth
-        for (const [ch, program] of this.programs) synth.programChange(ch, program)
+        this.wire()
+        this.restoreChannels()
+        if (import.meta.env.DEV) {
+          void this.fx.restore()
+          void this.studio.restore()
+        }
       } catch (e) {
         synth?.destroy()
         this.loading = null
@@ -72,7 +98,6 @@ export class Synth {
     const buffer = await file.arrayBuffer()
     const next = new WorkletSynthesizer(this.ctx)
     try {
-      next.connect(this.ctx.destination)
       await next.soundBankManager.addSoundBank(buffer, 'local')
       await next.isReady
       const melodic = next.presetList.filter((patch) => !patch.isDrum)
@@ -86,6 +111,7 @@ export class Synth {
       }
       this.useBuiltInSound()
       this.localSynth = next
+      this.wire()
       return preset.name || file.name
     } catch (error) {
       next.destroy()
@@ -149,10 +175,31 @@ export class Synth {
     this.restoreChannels()
   }
 
+  /**
+   * Connects what plays to the bus; with a studio set up, each MIDI channel's own output to its strip instead.
+   * Those outputs are dry: the studio's buses stand in for the SoundFont's reverb and chorus.
+   */
+  private wire(): void {
+    const studio = this.studio.active
+    for (const s of [this.synth, this.localSynth]) {
+      if (!s) continue
+      if (s instanceof WorkletSynthesizer) {
+        const node = workletOf(s)
+        node.disconnect()
+        if (!studio) node.connect(this.bus, 0)
+        else for (let channel = 0; channel < 16; channel++) node.connect(this.studio.route(channel), CHANNEL_OUTPUTS + channel)
+      } else {
+        // The Cmajor piano and coopiano play only the player's part.
+        s.disconnect()
+        s.connect(this.studio.route(ECHO_CHANNEL))
+      }
+    }
+  }
+
   private restoreChannels(): void {
     const synth = this.synth
     if (!synth) return
-    for (const [ch, program] of this.programs) synth.programChange(ch, program)
+    for (const [ch, program] of this.programs) synth.programChange(ch, this.studio.programFor(ch) ?? program)
     for (const [ch, down] of this.pedals) if (down) synth.controllerChange(ch, 64, 127)
   }
 
@@ -163,13 +210,31 @@ export class Synth {
       this.cmajorPiano = await CmajorPiano.create(this.ctx)
     }
     this.useBuiltInSound()
-    this.cmajorPiano.connect()
     this.localSynth = this.cmajorPiano
+    this.wire()
+  }
+
+  /** coopiano, a physically modeled piano, as a WebCLAP plugin. Local development only for now. */
+  async useCoopiano(): Promise<void> {
+    if (!import.meta.env.DEV) throw new Error('coopiano is only available in local development.')
+    if (!this.coopiano) {
+      const { Coopiano } = await import('./coopiano')
+      this.coopiano = await Coopiano.create(this.ctx)
+    }
+    this.useBuiltInSound()
+    this.localSynth = this.coopiano
+    this.wire()
+  }
+
+  /** coopiano's own panel in a picture-in-picture window. Call from a click. */
+  async openPianoPanel(): Promise<void> {
+    if (!this.coopiano || this.localSynth !== this.coopiano) throw new Error('Choose coopiano first.')
+    return this.coopiano.openPanel()
   }
 
   program(channel: number, program: number): void {
     this.programs.set(channel, program)
-    this.synth?.programChange(channel, program)
+    this.synth?.programChange(channel, this.studio.programFor(channel) ?? program)
   }
 
   noteOn(channel: number, pitch: number, velocity: number, durMs?: number): void {
@@ -203,15 +268,20 @@ export class Synth {
   /** What plays the player's notes, for the latency trace. */
   get soundName(): string {
     if (this.localSynth instanceof WorkletSynthesizer) return 'your SoundFont'
+    if (this.localSynth && this.localSynth === this.coopiano) return 'coopiano'
     if (this.localSynth) return 'the Cmajor piano'
     return this.grandOn ? 'the concert grand' : 'the GeneralUser piano'
   }
 
-  /** The node and output that carry the echo channel alone, for the latency trace (none for the Cmajor piano). */
+  /**
+   * The node and output that carry the echo channel alone, for the latency trace (none for the Cmajor piano).
+   * coopiano's output is all it plays, which during a trace is the echo channel alone.
+   */
   echoTap(): { node: AudioNode; output: number } | null {
+    if (this.coopiano && this.localSynth === this.coopiano) return { node: this.coopiano.node, output: 0 }
     const s = this.localSynth ?? this.synth
     if (!(s instanceof WorkletSynthesizer)) return null
-    return { node: (s as unknown as { worklet: AudioWorkletNode }).worklet, output: CHANNEL_OUTPUTS + ECHO_CHANNEL }
+    return { node: workletOf(s), output: CHANNEL_OUTPUTS + ECHO_CHANNEL }
   }
 
   /** performance.now() time at which a sound scheduled for AudioContext time `at` reaches the speakers. */
@@ -227,6 +297,11 @@ export class Synth {
     this.synth?.stopAll(true)
     this.localSynth?.stopAll(true)
   }
+}
+
+/** SpessaSynth's AudioWorkletNode, for its outputs one by one. */
+function workletOf(synth: WorkletSynthesizer): AudioWorkletNode {
+  return (synth as unknown as { worklet: AudioWorkletNode }).worklet
 }
 
 /** The whole body of a download, reporting the share received when the size is known. */
