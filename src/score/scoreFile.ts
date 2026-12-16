@@ -1,7 +1,7 @@
 import type { PieceEntry } from '../session'
 
-// Scores the player opens from their own computer. The file is read in the page and never sent anywhere;
-// only progress and settings are kept, under an id made from the file's bytes.
+// Scores the player opens from their own computer. The file is read in the page and never sent anywhere. It is
+// kept in this browser (fileStore.ts) to open again, and its progress and settings under an id made from its bytes.
 
 /** The kinds of file Étude can open, all read by Verovio (MIDI once it is turned into MusicXML). */
 export const SCORE_EXTENSIONS = ['.musicxml', '.xml', '.mxl', '.mei', '.abc', '.mid', '.midi']

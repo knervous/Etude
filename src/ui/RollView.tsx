@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { handOf } from '../score/build'
+import { handOf, otherStaves, singleHand } from '../score/build'
 import { pitchClassName } from '../score/pitch'
 import type { Session } from '../session'
 import { KeyboardToggles } from './Layout'
@@ -111,21 +111,25 @@ export function RollView({ session, keysOnly = false }: { session: Session; keys
       const sounding = new Set<number>()
       const part = score.parts[session.partIndex]
       const hands = session.prefs.hands
-      const hidden = !keysOnly && part?.staves.length === 2 && hands !== 'both' ? part.staves[hands === 'right' ? 1 : 0] : -1
+      // Only the chosen part, and with one hand practised, not the other hand's notes either.
+      const hidden = new Set(otherStaves(score, session.partIndex))
+      if (!keysOnly && part?.staves.length === 2 && hands !== 'both') hidden.add(part.staves[hands === 'right' ? 1 : 0])
+      const single = singleHand(score, session.partIndex, hands)
+      const sideOf = (staff: number) => handOf(score, staff) ?? (single && part?.staves.includes(staff) ? single : null)
       const names = !keysOnly && session.prefs.noteNames
       const noteColor = (n: (typeof score.notes)[number]): string => {
         const result = engine.results.get(n.id)
         if (result === 'good') return COLORS.good
         if (result === 'missed') return COLORS.missed
         if (result) return COLORS.close
-        return mine.has(n.staff) ? COLORS[handOf(score, n.staff) ?? 'single'] : COLORS.other
+        return mine.has(n.staff) ? COLORS[sideOf(n.staff) ?? 'single'] : COLORS.other
       }
       const heldColor = (j: string) => (j === 'match' ? COLORS.good : j === 'wrong' ? COLORS.missed : '#94a3b8')
       // Next keys: always with the targets setting, otherwise only as a hint once the player is stuck.
       const expected = new Map<number, string>()
       const hinting = !session.prefs.targets
       const shown = hinting ? engine.hint() : (step?.notes ?? []).filter((n) => !engine.results.has(n.id))
-      for (const n of shown) expected.set(n.pitch, hinting ? COLORS.hint : COLORS[handOf(score, n.staff) ?? 'single'])
+      for (const n of shown) expected.set(n.pitch, hinting ? COLORS.hint : COLORS[sideOf(n.staff) ?? 'single'])
 
       // Beat lines: faint on each beat, stronger on the downbeat.
       for (const b of score.beats) {
@@ -158,7 +162,7 @@ export function RollView({ session, keysOnly = false }: { session: Session; keys
         const lit = new Map<number, string>()
         for (const n of score.notes) {
           if (n.onMs > pos) break
-          if (n.onMs + n.durMs > pos && n.staff !== hidden) lit.set(n.pitch, noteColor(n))
+          if (n.onMs + n.durMs > pos && !hidden.has(n.staff)) lit.set(n.pitch, noteColor(n))
         }
         for (const [p, color] of expected) if (!session.held.has(p)) lit.set(p, color)
         for (const [p, j] of session.held) lit.set(p, heldColor(j))
@@ -179,11 +183,11 @@ export function RollView({ session, keysOnly = false }: { session: Session; keys
         if (n.onMs > pos + ahead) break
         if (keysOnly) {
           if (n.onMs > pos) break
-          if (!mine.has(n.staff) && pos < n.onMs + n.durMs && n.onMs + n.durMs > pos) sounding.add(n.pitch)
+          if (!mine.has(n.staff) && !hidden.has(n.staff) && pos < n.onMs + n.durMs && n.onMs + n.durMs > pos) sounding.add(n.pitch)
           continue
         }
         if (n.onMs + n.durMs < pos - 50) continue
-        if (n.pitch < lo || n.pitch > hi || n.staff === hidden) continue
+        if (n.pitch < lo || n.pitch > hi || hidden.has(n.staff)) continue
         const isMine = mine.has(n.staff)
         if (!isMine && n.onMs <= pos && pos < n.onMs + n.durMs) sounding.add(n.pitch)
         const [x, w] = keyRect(n.pitch)

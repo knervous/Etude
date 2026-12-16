@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { SCORE_EXTENSIONS } from '../score/scoreFile'
+import { droppedFiles, type Picked } from '../score/gather'
+import { extensionOf, SCORE_EXTENSIONS } from '../score/scoreFile'
 
 // Opening a score from the player's own computer: a button with a file picker, and dropping a file on the page.
 // The file is only read in the page; nothing is uploaded.
@@ -31,15 +32,22 @@ export function OpenFileButton({ onFile, className, disabled, children }: {
 const carriesFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
 
 /**
- * A file dropped anywhere on the page opens. While not enabled a drop is ignored, but the browser still does not
- * leave the page to show the file.
+ * A file dropped anywhere on the page opens. Several files, a folder or a zip go to the player's files instead,
+ * when `onMany` takes them. While not enabled a drop is ignored, but the browser still does not leave the page to
+ * show the file.
  */
-export function FileDrop({ onFile, enabled = true }: { onFile: (file: File) => void; enabled?: boolean }) {
+export function FileDrop({ onFile, onMany, enabled = true }: {
+  onFile: (file: File) => void
+  onMany?: (picked: Picked[]) => void
+  enabled?: boolean
+}) {
   const [over, setOver] = useState(false)
   const handler = useRef(onFile)
+  const many = useRef(onMany)
   useEffect(() => {
     handler.current = onFile
-  }, [onFile])
+    many.current = onMany
+  }, [onFile, onMany])
   useEffect(() => {
     // Enter and leave fire for every element the drag crosses: count them to know when it leaves the page.
     let depth = 0
@@ -63,8 +71,17 @@ export function FileDrop({ onFile, enabled = true }: { onFile: (file: File) => v
       e.preventDefault()
       depth = 0
       setOver(false)
-      const file = e.dataTransfer?.files[0]
-      if (file && enabled) handler.current(file)
+      const data = e.dataTransfer
+      if (!data || !enabled) return
+      const files = [...data.files]
+      // Entries are only readable during the drop itself, so the folder check and the reading start here.
+      const folder = [...data.items].some((item) => item.webkitGetAsEntry?.()?.isDirectory)
+      const take = many.current
+      if (take && (folder || files.length > 1 || (files[0] && extensionOf(files[0].name) === '.zip'))) {
+        void droppedFiles(data).then(take)
+        return
+      }
+      if (files[0]) handler.current(files[0])
     }
     window.addEventListener('dragenter', enter)
     window.addEventListener('dragleave', leave)
@@ -81,8 +98,10 @@ export function FileDrop({ onFile, enabled = true }: { onFile: (file: File) => v
   return (
     <div className="file-drop" aria-hidden>
       <div>
-        <strong>Drop your score here</strong>
-        <span>MusicXML, MXL, MEI, ABC, or MIDI. Your file stays on this device.</span>
+        <strong>{onMany ? 'Drop scores, a folder, or a zip' : 'Drop your score here'}</strong>
+        <span>{onMany
+          ? 'One score opens. More, a folder, or a zip go to your files. They stay on this device.'
+          : 'MusicXML, MXL, MEI, ABC, or MIDI. Your file stays on this device.'}</span>
       </div>
     </div>
   )

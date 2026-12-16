@@ -125,13 +125,15 @@ function ChainEditor({ chain, onError, hasImports }: { chain: FxChain; onError: 
 }
 
 /** One mixer strip: fader, pan, mute and solo, and when opened its instrument, sends and effects. */
-function StripCard({ studio, strip, peak, open, onToggle, onError, hasImports }: {
+function StripCard({ studio, strip, peak, open, onToggle, onError, onPractice, hasImports }: {
   studio: Studio
   strip: Strip
   peak: number
   open: boolean
   onToggle: () => void
   onError: (message: string) => void
+  /** Makes a part the one the player practices. */
+  onPractice: (part: number) => void
   hasImports: boolean
 }) {
   const p = strip.plan
@@ -144,7 +146,13 @@ function StripCard({ studio, strip, peak, open, onToggle, onError, hasImports }:
         <div className="strip-name">
           <strong>{p.name}</strong>
           <span className="muted small">
-            {p.bus ? 'Bus' : p.instrument ? (p.useSound ? p.instrument.sound : 'Score’s sound') : 'Parts'}
+            {p.bus ? 'Bus'
+              : p.part !== undefined ? (p.part === studio.practised ? 'Your part' : (
+                <button type="button" className="link" title={`Practice ${p.name}; the other parts play along`} onClick={() => onPractice(p.part as number)}>
+                  Practice this part
+                </button>
+              ))
+              : p.instrument ? (p.useSound ? p.instrument.sound : 'Score’s sound') : 'Parts'}
             {output ? ` → ${output}` : ''}
             {strip.chain.latencyMs >= 0.05 ? ` · adds ${strip.chain.latencyMs.toFixed(1)} ms` : ''}
           </span>
@@ -320,7 +328,7 @@ export function StudioDialog({ session, onClose }: { session: Session; onClose: 
   const peak = (id: string) => peaks[id] ?? -Infinity
   const card = (strip: Strip) => (
     <StripCard key={strip.plan.id} studio={studio as Studio} strip={strip} peak={peak(strip.plan.id)} open={open.has(strip.plan.id)}
-      onToggle={() => toggle(strip.plan.id)} onError={fail} hasImports={imports.length > 0} />
+      onToggle={() => toggle(strip.plan.id)} onError={fail} onPractice={(part) => session.setPart(part)} hasImports={imports.length > 0} />
   )
 
   return (
@@ -328,9 +336,11 @@ export function StudioDialog({ session, onClose }: { session: Session; onClose: 
       <div className="calibration studio-dialog" role="dialog" aria-label="Studio">
         <h2>Studio</h2>
         <p>
-          {studio?.active
+          {studio?.kind === 'imported'
             ? <>Mixer from <strong>{studio.name}</strong>{studio.from ? ` (${studio.from})` : ''}. Changes stay set for your next visit.</>
-            : 'Effects on everything Étude plays. Import a DAWproject to set up a mixer like your DAW’s, with a strip for each instrument track.'}
+            : studio?.kind === 'parts'
+              ? 'A strip for each part of this piece, all sending to a shared room. Changes are kept for this piece. Import a DAWproject to set up a mixer like your DAW’s instead.'
+              : 'Effects on everything Étude plays. Import a DAWproject to set up a mixer like your DAW’s, with a strip for each instrument track.'}
         </p>
         <div className="studio-actions">
           <input ref={projectPicker} type="file" accept=".dawproject" hidden aria-label="DAWproject file"
@@ -344,32 +354,44 @@ export function StudioDialog({ session, onClose }: { session: Session; onClose: 
             {busy === 'project' ? 'Importing…' : 'Import DAWproject…'}
           </button>
           {studio?.active && (
-            <button type="button" className="small-button" onClick={() => {
-              studio.clear()
-              setNotice(null)
-            }}>
+            <button type="button" className="small-button" title={studio.kind === 'parts' ? 'Play this piece as one mix' : 'Forget the imported mixer'}
+              onClick={() => {
+                void studio.clear()
+                setNotice(null)
+              }}>
               Remove strips
+            </button>
+          )}
+          {studio?.partStripsOff && (
+            <button type="button" className="small-button" onClick={() => void studio.addPartStrips()}>
+              Add a strip per part
             </button>
           )}
         </div>
         {error && <p className="instrument-error" role="alert">{error}</p>}
         {notice && <p className="small studio-notice">{notice}</p>}
 
-        {studio?.active && parts.length > 0 && (
+        {studio?.kind === 'imported' && parts.length > 0 && (
           <section className="studio-section">
             <h3>Parts</h3>
             <div className="studio-parts">
               {parts.map((part) => (
-                <label key={part.index}>
+                <div key={part.index} className="studio-part">
                   <span>{part.name}{part.index === studio.practised ? ' · yours' : ''}</span>
-                  <select value={studio.stripOfPart(part.index)?.plan.id ?? ''} onChange={(e) => studio.assign(part.index, e.target.value || null)}>
+                  {part.index !== studio.practised && (
+                    <button type="button" className="small-button" title={`Practice ${part.name}; the other parts play along`}
+                      onClick={() => session.setPart(part.index)}>
+                      Practice
+                    </button>
+                  )}
+                  <select aria-label={`Strip for ${part.name}`} value={studio.stripOfPart(part.index)?.plan.id ?? ''} onChange={(e) => studio.assign(part.index, e.target.value || null)}>
                     {players.map((s) => <option key={s.plan.id} value={s.plan.id}>{s.plan.name}</option>)}
                     <option value="">Master</option>
                   </select>
-                </label>
+                </div>
               ))}
             </div>
-            <p className="muted small">Your own notes play through the strip of the part you practice.</p>
+            <p className="muted small">Your own notes play through the strip of the part you practice. The other parts play along.</p>
           </section>
         )}
 

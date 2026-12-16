@@ -14,6 +14,8 @@ export const RestartIcon = () => <Icon><path d="M6 5v14M19 5.5 9.5 12l9.5 6.5z" 
 export const LoopIcon = () => <Icon size={16}><path d="M17 2.5 20.5 6 17 9.5" /><path d="M3.5 11.5V10a4 4 0 0 1 4-4h13" /><path d="M7 21.5 3.5 18 7 14.5" /><path d="M20.5 12.5V14a4 4 0 0 1-4 4h-13" /></Icon>
 export const MetronomeIcon = () => <Icon size={16}><path d="M8.5 3h7l4 18h-15z" /><path d="M12 17 17.5 7" /><path d="M6.5 17h11" /></Icon>
 export const SettingsIcon = () => <Icon><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" /></Icon>
+/** A mixing desk's faders: the studio. */
+export const StudioIcon = () => <Icon><path d="M6 3v18M12 3v18M18 3v18" /><path d="M3.5 15h5M9.5 8h5M15.5 12.5h5" strokeWidth={3} /></Icon>
 export const LibraryIcon = () => <Icon><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></Icon>
 export const CloseIcon = () => <Icon size={14}><path d="M6 6l12 12M18 6 6 18" /></Icon>
 export const HomeIcon = () => <Icon><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9.5V21h14V9.5" /></Icon>

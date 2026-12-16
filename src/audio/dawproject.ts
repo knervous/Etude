@@ -1,5 +1,5 @@
 import { child, childrenNamed, parseXml, type XmlElement } from './xml'
-import { readZip } from './zip'
+import { readZip } from '../zip'
 
 /**
  * DAWproject (MIT, Bitwig and PreSonus): the open project format Bitwig Studio, Studio One and Cubase save, and

@@ -145,6 +145,18 @@ export function buildScore(tk: ToolkitLike): Score {
   }
 }
 
+/** The staves of every part but `partIndex`: what a view of that one part leaves out. */
+export function otherStaves(score: Score, partIndex: number): number[] {
+  const part = score.parts[partIndex]
+  return part ? score.staves.filter((s) => !part.staves.includes(s)) : []
+}
+
+/** The hand chosen for a part on one staff, or none: on two staves the staves decide, and Both leaves it to the part's range. */
+export function singleHand(score: Score, partIndex: number, hands: 'both' | 'right' | 'left'): 'right' | 'left' | undefined {
+  const part = score.parts[partIndex]
+  return part && part.staves.length !== 2 && hands !== 'both' ? hands : undefined
+}
+
 /** Upper staff of a two-staff part is the right hand, lower is the left. */
 export function handOf(score: Score, staff: number): 'right' | 'left' | null {
   const part = score.parts.find((p) => p.staves.includes(staff))

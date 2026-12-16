@@ -62,6 +62,7 @@ export function StaffView({ session }: { session: Session }) {
   const masksRef = useRef<HTMLDivElement>(null)
   const navRef = useRef<HTMLDivElement>(null)
   const playedRef = useRef<HTMLDivElement>(null)
+  const labelsRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const scroll = scrollRef.current!
@@ -71,6 +72,133 @@ export function StaffView({ session }: { session: Session }) {
     const hintEl = hintRef.current!
     const [maskA, maskB] = [...masksRef.current!.children] as HTMLDivElement[]
     const played = playedRef.current!
+    const labels = labelsRef.current!
+
+    // On the strip, each part's name stays at the left edge while the music scrolls by, like a row header, once
+    // the score's own names have scrolled away. The part being practised is marked.
+    const markMine = () => {
+      for (const el of labels.children) el.classList.toggle('mine', Number((el as HTMLElement).dataset.part) === session.partIndex)
+    }
+    const followStrip = () => {
+      if (!labels.childElementCount) return
+      labels.style.transform = `translateX(${scroll.scrollLeft}px)`
+      labels.classList.toggle('shown', scroll.scrollLeft > 24)
+    }
+    const stripLabels = () => {
+      labels.replaceChildren()
+      const score = session.score
+      if (!score || session.prefs.layout !== 'strip' || score.parts.length < 2) return
+      // The staves of the first bar, in order: staff n is the nth.
+      const staves = [...(content.querySelector('g.measure')?.children ?? [])].filter((c) => c.classList.contains('staff'))
+      const base = content.getBoundingClientRect()
+      const span = (staff: number): [number, number] | null => {
+        const lines = [...(staves[staff - 1]?.children ?? [])].filter((c) => c.tagName.toLowerCase() === 'path').slice(0, 5)
+        if (!lines.length) return null
+        const boxes = lines.map((l) => l.getBoundingClientRect())
+        return [Math.min(...boxes.map((b) => b.top)) - base.top, Math.max(...boxes.map((b) => b.bottom)) - base.top]
+      }
+      for (const part of score.parts) {
+        const spans = part.staves.map(span).filter((x): x is [number, number] => !!x)
+        if (!spans.length) continue
+        const top = Math.min(...spans.map((x) => x[0]))
+        const bottom = Math.max(...spans.map((x) => x[1]))
+        const label = document.createElement('div')
+        label.className = 'strip-label'
+        label.dataset.part = String(part.index)
+        label.textContent = part.name
+        Object.assign(label.style, { top: `${top + content.offsetTop}px`, height: `${Math.max(16, bottom - top)}px` })
+        labels.append(label)
+      }
+      markMine()
+      followStrip()
+    }
+    scroll.addEventListener('scroll', followStrip, { passive: true })
+    const onLabel = (e: MouseEvent) => {
+      const label = (e.target as Element).closest<HTMLElement>('.strip-label')
+      if (label) session.setPart(Number(label.dataset.part))
+    }
+    labels.addEventListener('click', onLabel)
+
+    // The part being practised, which the keyboard and roll below follow, marked on the page: a band behind its
+    // staves on every system, from its name across, and the other parts faded. Clicking a part's row (anywhere but a
+    // note) makes it the one practised.
+    const SVG_NS = 'http://www.w3.org/2000/svg'
+    type Row = { system: SVGGElement; x: number; width: number; staves: Array<[number, number] | null> }
+    let rows: Row[] = []
+    let markedPart = -1
+    const staffGroups = (measure: Element) => [...measure.children].filter((c) => c.classList.contains('staff'))
+    const linesOf = (staff: Element | undefined): [number, number] | null => {
+      const lines = [...(staff?.children ?? [])].filter((c) => c.tagName.toLowerCase() === 'path').slice(0, 5) as SVGGraphicsElement[]
+      if (lines.length < 5) return null
+      const boxes = lines.map((l) => l.getBBox())
+      return [Math.min(...boxes.map((b) => b.y)), Math.max(...boxes.map((b) => b.y + b.height))]
+    }
+    /** Each system's extent and its staves' top and bottom lines, in the system's own units. */
+    const measureRows = () => {
+      rows = []
+      for (const system of content.querySelectorAll<SVGGElement>('g.system')) {
+        const measure = system.querySelector('g.measure')
+        if (!measure) continue
+        const box = system.getBBox()
+        rows.push({ system, x: box.x, width: box.width, staves: staffGroups(measure).map(linesOf) })
+      }
+    }
+    /** A part's row on a system: from above its top staff to below its bottom one, and the room left around it. */
+    const rowSpan = (row: Row, staves: number[]): [number, number, number] | null => {
+      const lines = staves.map((n) => row.staves[n - 1]).filter((x): x is [number, number] => !!x)
+      if (!lines.length) return null
+      const pad = (lines[0][1] - lines[0][0]) * 0.45
+      return [Math.min(...lines.map((l) => l[0])) - pad, Math.max(...lines.map((l) => l[1])) + pad, pad]
+    }
+    const rect = (cls: string, attrs: Record<string, number>) => {
+      const el = document.createElementNS(SVG_NS, 'rect')
+      el.setAttribute('class', cls)
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v))
+      return el
+    }
+    const markPart = (force = false) => {
+      const score = session.score
+      const index = score && score.parts.length > 1 ? session.partIndex : -1
+      if (!force && index === markedPart) return
+      markedPart = index
+      content.querySelectorAll('.part-band, .part-bar').forEach((el) => el.remove())
+      content.querySelectorAll('g.staff.other-part').forEach((el) => el.classList.remove('other-part'))
+      const part = index >= 0 ? score?.parts[index] : undefined
+      if (!part) return
+      for (const measure of content.querySelectorAll('g.measure')) {
+        staffGroups(measure).forEach((staff, i) => {
+          if (!part.staves.includes(i + 1)) staff.classList.add('other-part')
+        })
+      }
+      for (const row of rows) {
+        const span = rowSpan(row, part.staves)
+        if (!span) continue
+        const [top, bottom, pad] = span
+        row.system.prepend(
+          rect('part-band', { x: row.x - pad, y: top, width: row.width + 2 * pad, height: bottom - top, rx: pad * 0.5 }),
+          rect('part-bar', { x: row.x - pad, y: top, width: pad * 0.4, height: bottom - top, rx: pad * 0.2 }),
+        )
+      }
+    }
+    /** The part whose row is under a click: the one whose staves are nearest, within the room around them. */
+    const partAt = (e: MouseEvent): number | null => {
+      const score = session.score
+      if (!score || score.parts.length < 2) return null
+      let best: { index: number; distance: number } | null = null
+      for (const row of rows) {
+        const ctm = row.system.getScreenCTM()
+        if (!ctm) continue
+        const at = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse())
+        for (const part of score.parts) {
+          const span = rowSpan(row, part.staves)
+          if (!span || at.x < row.x - span[2] || at.x > row.x + row.width + span[2]) continue
+          const [top, bottom, pad] = [span[0] + span[2], span[1] - span[2], span[2]]
+          const distance = at.y < top ? top - at.y : at.y > bottom ? at.y - bottom : 0
+          if (distance <= pad && (!best || distance < best.distance)) best = { index: part.index, distance }
+        }
+      }
+      return best?.index ?? null
+    }
     let prefer: KeyPreference = 'neutral'
     let hintKey = ''
     let markTimer = 0
@@ -163,6 +291,7 @@ export function StaffView({ session }: { session: Session }) {
       } else {
         content.innerHTML = session.renderSvg(renderedWidth - 16)
       }
+      stripLabels()
       marks.replaceChildren()
       hintKey = '-'
       content.querySelectorAll('g.note').forEach((el) => els.set(el.id, el))
@@ -211,6 +340,8 @@ export function StaffView({ session }: { session: Session }) {
       handStaves = right >= 0 && left >= 0 ? [right, left] : [0, Math.max(0, score.staves.length - 1)]
       barLeft.clear()
       content.querySelectorAll('g.measure').forEach((m) => barLeft.set(m.id, m.getBoundingClientRect().left - base.left))
+      measureRows()
+      markPart(true)
       if (book) {
         // Force the measured layout to apply before the transitions come back on.
         void content.offsetHeight
@@ -642,7 +773,11 @@ export function StaffView({ session }: { session: Session }) {
       }
       const g = (e.target as Element).closest('g.note')
       const list = g && session.score?.byGlyph.get(g.id)
-      if (!list?.length) return
+      if (!list?.length) {
+        const part = partAt(e)
+        if (part !== null && part !== session.partIndex) session.setPart(part)
+        return
+      }
       // A repeated note seeks to the pass nearest where you are now.
       const p = session.engine?.position ?? 0
       let best = list[0]
@@ -679,6 +814,8 @@ export function StaffView({ session }: { session: Session }) {
       session.on('played', syncPlayed),
       session.on('change', () => {
         if (session.prefs.showPlayed !== showingPlayed) syncPlayed()
+        markMine()
+        markPart()
       }),
     ]
     render()
@@ -691,12 +828,15 @@ export function StaffView({ session }: { session: Session }) {
       clearTimeout(markTimer)
       content.removeEventListener('click', onClick)
       content.removeEventListener('contextmenu', onFingerMenu)
+      scroll.removeEventListener('scroll', followStrip)
+      labels.removeEventListener('click', onLabel)
     }
   }, [session])
 
   return (
     <div className="staff" ref={scrollRef}>
       <div className="staff-content" ref={contentRef} />
+      <div className="strip-labels" ref={labelsRef} aria-hidden />
       <div className="read-masks" ref={masksRef} aria-hidden>
         <div className="read-mask" />
         <div className="read-mask" />

@@ -91,6 +91,26 @@
 .library-tabs { display: flex; gap: 4px; align-items: center; }
 .library-tabs [role='tab'] { background: transparent; border: 1px solid transparent; border-radius: 10px; height: 38px; padding: 0 14px; color: var(--muted); font-size: 15px; }
 .library-tabs [role='tab'][aria-selected='true'] { background: var(--panel-2); border-color: var(--line); color: var(--text); }
+.score-page-tabs { flex: none; }
+@media (max-width: 680px) {
+  .score-page-head { flex-wrap: wrap; }
+  .score-page-tabs { order: 5; flex-basis: 100%; }
+}
+
+/* Your files: the player's own scores, kept in this browser. */
+.local-library { display: flex; flex-direction: column; gap: 4px; padding-bottom: 24px; }
+.local-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding-top: 10px; }
+.local-tools input[type='search'] { flex: 1 1 220px; min-width: 0; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 10px; height: 36px; padding: 0 12px; font-size: 15px; }
+.local-tools select { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 10px; height: 36px; padding: 0 8px; max-width: 240px; }
+.local-tools .chip { height: 36px; }
+.local-library .count { display: flex; align-items: center; gap: 12px; }
+.local-empty { color: var(--muted); margin: 18px 4px; line-height: 1.5; max-width: 60ch; }
+.local-list li { display: flex; align-items: center; gap: 2px; }
+.local-row { flex: 1; min-width: 0; grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) minmax(0, 1fr); }
+.local-row .when { color: var(--muted); font-size: 13px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.local-remove { flex: none; width: 30px; height: 30px; font-size: 18px; line-height: 1; opacity: .45; }
+.local-list li:hover .local-remove, .local-remove:focus-visible { opacity: 1; }
+.local-more { align-self: center; margin-top: 8px; }
 .library-tabs [role='tab']:hover { color: var(--text); }
 .library-tabs .spacer { flex: 1; }
 .library-body.scores { display: flex; flex-direction: column; overflow: hidden; padding-top: 12px; }

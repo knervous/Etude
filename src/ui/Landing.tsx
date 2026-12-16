@@ -6,6 +6,7 @@ import type { CatalogEntry } from '../library/catalog'
 import { starterPiece, type StartLevel } from '../library/recommend'
 import { accessExpired, fetchMedia } from '../media'
 import { ProgressStore, dayKey } from '../progress/store'
+import type { Picked } from '../score/gather'
 import { scoreFileProblem } from '../score/scoreFile'
 import { GitHubIcon, LibraryIcon, OpenFileIcon, PauseIcon, PlayIcon } from './icons'
 import { PathCards, PracticeRoutine } from './LearningPaths'
@@ -70,7 +71,8 @@ const featured = pickFeatured()
 export function Landing({ onPractice, onLibrary, onPath, onFile, onPiece }: {
   /** Opens the featured piece to practise. */
   onPractice: (id: string) => void
-  onLibrary: () => void
+  /** Opens the score library, on Your files with files dropped on the page to add. */
+  onLibrary: (adding?: Picked[]) => void
   onPath: (pathId: string) => void
   onFile: (file: File) => void
   /** Opens a piece from the history. */
@@ -204,7 +206,10 @@ export function Landing({ onPractice, onLibrary, onPath, onFile, onPiece }: {
           </button>
         </nav>
       </header>
-      <FileDrop enabled={authorized} onFile={openFile} />
+      <FileDrop enabled={authorized} onFile={openFile} onMany={(picked) => {
+        player.current?.pause()
+        onLibrary(picked)
+      }} />
       {fileError && <p className="landing-file-error landing-width" role="alert">
         {fileError} <button onClick={() => setFileError('')}>Dismiss</button>
       </p>}

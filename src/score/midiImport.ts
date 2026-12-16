@@ -1,9 +1,10 @@
 import { MidiError, parseMidi, type MidiFile } from './midi'
 import { fileTitle } from './scoreFile'
 
-// MIDI says only when keys go down and up. This turns that into a score for reading at sight: one piano part on a
-// grand staff, on a grid chosen from the file, with note values, ties, rests, beams, a key signature and accidentals
-// spelled to suit it, the tempo and sustain pedal marks. All of it is an estimate, kept simple so it always reads.
+// MIDI says only when keys go down and up. This turns that into a score for reading at sight: the pianos as one part
+// on a grand staff and every other instrument as a part of its own, on a grid chosen from the file, with note values,
+// ties, rests, beams, a key signature and accidentals spelled to suit it, the tempo and sustain pedal marks. All of it
+// is an estimate, kept simple so it always reads.
 
 export type Feel = 'straight' | 'triplet'
 export type Staff = 1 | 2
@@ -52,10 +53,12 @@ export interface PedalMark {
   type: 'start' | 'stop' | 'change'
 }
 
-export interface Arrangement {
-  title: string
-  divisions: number
-  bars: PlacedBar[]
+/** One instrument of the score: a grand staff for a keyboard, else one staff. */
+export interface ArrangedPart {
+  name: string
+  /** General MIDI program, 0 to 127. */
+  program: number
+  staves: 1 | 2
   /** Each staff's quarters and their grids. */
   slots: Record<Staff, Slot[]>
   /** Sorted by start, then pitch. Notes of one chord on one voice share their start and end. */
@@ -64,6 +67,14 @@ export interface Arrangement {
   spans: Record<Staff, Array<[number, number]>>
   pedal: PedalMark[]
   clefs: Record<Staff, 'G' | 'F'>
+}
+
+export interface Arrangement {
+  title: string
+  divisions: number
+  bars: PlacedBar[]
+  /** In the file's track order. Every part has the same bars. */
+  parts: ArrangedPart[]
 }
 
 const MAX_BARS = 2000
@@ -490,6 +501,155 @@ function titleOf(midi: MidiFile, fileName: string): string {
   return fileName ? fileTitle(fileName) : 'MIDI file'
 }
 
+// --- Parts --------------------------------------------------------------------------------------------------------
+
+/** General MIDI's instruments, by program, named as a part would be. */
+const GM_NAMES = [
+  'Piano', 'Bright Piano', 'Electric Grand', 'Honky-tonk Piano', 'Electric Piano', 'Electric Piano 2', 'Harpsichord', 'Clavinet',
+  'Celesta', 'Glockenspiel', 'Music Box', 'Vibraphone', 'Marimba', 'Xylophone', 'Tubular Bells', 'Dulcimer',
+  'Drawbar Organ', 'Percussive Organ', 'Rock Organ', 'Church Organ', 'Reed Organ', 'Accordion', 'Harmonica', 'Tango Accordion',
+  'Nylon Guitar', 'Steel Guitar', 'Jazz Guitar', 'Electric Guitar', 'Muted Guitar', 'Overdriven Guitar', 'Distortion Guitar', 'Guitar Harmonics',
+  'Acoustic Bass', 'Electric Bass', 'Picked Bass', 'Fretless Bass', 'Slap Bass', 'Slap Bass 2', 'Synth Bass', 'Synth Bass 2',
+  'Violin', 'Viola', 'Cello', 'Contrabass', 'Tremolo Strings', 'Pizzicato Strings', 'Harp', 'Timpani',
+  'Strings', 'Slow Strings', 'Synth Strings', 'Synth Strings 2', 'Choir', 'Voice', 'Synth Voice', 'Orchestra Hit',
+  'Trumpet', 'Trombone', 'Tuba', 'Muted Trumpet', 'French Horn', 'Brass', 'Synth Brass', 'Synth Brass 2',
+  'Soprano Sax', 'Alto Sax', 'Tenor Sax', 'Baritone Sax', 'Oboe', 'English Horn', 'Bassoon', 'Clarinet',
+  'Piccolo', 'Flute', 'Recorder', 'Pan Flute', 'Blown Bottle', 'Shakuhachi', 'Whistle', 'Ocarina',
+  'Square Lead', 'Saw Lead', 'Calliope Lead', 'Chiff Lead', 'Charang Lead', 'Voice Lead', 'Fifths Lead', 'Bass Lead',
+  'New Age Pad', 'Warm Pad', 'Polysynth Pad', 'Choir Pad', 'Bowed Pad', 'Metallic Pad', 'Halo Pad', 'Sweep Pad',
+  'Rain', 'Soundtrack', 'Crystal', 'Atmosphere', 'Brightness', 'Goblins', 'Echoes', 'Sci-fi',
+  'Sitar', 'Banjo', 'Shamisen', 'Koto', 'Kalimba', 'Bagpipe', 'Fiddle', 'Shanai',
+  'Tinkle Bell', 'Agogo', 'Steel Drums', 'Woodblock', 'Taiko Drum', 'Melodic Tom', 'Synth Drum', 'Reverse Cymbal',
+  'Guitar Fret Noise', 'Breath Noise', 'Seashore', 'Bird Tweet', 'Telephone Ring', 'Helicopter', 'Applause', 'Gunshot',
+]
+
+/** Most parts a score gets: Étude plays each on a MIDI channel of its own, apart from drums and the player's notes. */
+export const MAX_PARTS = 14
+/** Track names that say nothing about the instrument. */
+const GENERIC_PART = /^(untitled.*|(new )?(track|seq|sequence|channel|part|staff|midi|instrument|inst)( ?[\d.:-]+)?|[\d\s.:-]*)$/i
+/** Acoustic and electric grands, which are read together as one piano. */
+const isPiano = (program: number) => program < 4
+/** Instruments read from a grand staff: pianos and other keyboards, and organs. */
+const isKeyboard = (program: number) => program < 8 || (program >= 16 && program < 24)
+
+/** Notes in both clefs, as a part that needs a grand staff has. */
+function spansBoth(pitches: number[]): boolean {
+  const low = pitches.filter((p) => p < 57).length
+  const high = pitches.filter((p) => p > 64).length
+  return low >= pitches.length * 0.2 && high >= pitches.length * 0.2 && Math.max(...pitches) - Math.min(...pitches) > 24
+}
+
+/** A part of the score: the streams (track × 16 + channel) it plays, its name and sound, and its staves. */
+export interface PartGroup {
+  name: string
+  program: number
+  streams: number[]
+  /** A grand staff, its notes split between the hands. */
+  grand: boolean
+}
+
+/** The program a stream plays: its own last change by its first note, else its channel's from another track, else a later one. */
+function programOf(midi: MidiFile, track: number, channel: number, tick: number): number {
+  let own: number | null = null
+  let shared: number | null = null
+  let later: number | null = null
+  for (const p of midi.programs) {
+    if (p.channel !== channel) continue
+    if (p.tick > tick) later ??= p.program
+    else if (p.track === track) own = p.program
+    else shared = p.program
+  }
+  return own ?? shared ?? later ?? 0
+}
+
+/**
+ * The score's parts, in the file's track order. The pianos (and notes with no program at all) are one part on a
+ * grand staff, as a pianist reads them. Every other instrument is a part of its own, named by its track when the
+ * track holds only it, else by its General MIDI name; on a grand staff if it is a keyboard or plays in both clefs,
+ * else on one staff. A channel that only doubles another, note for note, is left out. Past MAX_PARTS, the
+ * smallest parts join the part nearest them in pitch. Parts left with the same name are numbered.
+ */
+export function groupParts(midi: MidiFile, notes: Array<{ stream: number; pitch: number; on: number }>): PartGroup[] {
+  // Each stream's notes, and when each of its keys goes down (in order, as the notes come sorted by start).
+  type Onsets = Map<number, number[]>
+  type Stream = { first: number; pitches: number[]; onsets: Onsets }
+  const streams = new Map<number, Stream>()
+  for (const n of notes) {
+    const s: Stream = streams.get(n.stream) ?? { first: n.on, pitches: [], onsets: new Map() }
+    s.pitches.push(n.pitch)
+    const ons = s.onsets.get(n.pitch)
+    if (ons) ons.push(n.on)
+    else s.onsets.set(n.pitch, [n.on])
+    streams.set(n.stream, s)
+  }
+  const perTrack = new Map<number, number>()
+  for (const stream of streams.keys()) perTrack.set(stream >> 4, (perTrack.get(stream >> 4) ?? 0) + 1)
+  const info = [...streams.entries()].sort(([a], [b]) => a - b).map(([stream, s]) => {
+    const track = stream >> 4
+    const program = programOf(midi, track, stream & 15, s.first)
+    const named = [midi.tracks[track]?.name, midi.tracks[track]?.instrument].map((t) => (t ?? '').trim()).find((t) => t && !GENERIC_PART.test(t))
+    return { stream, program, name: (perTrack.get(track) === 1 && named?.slice(0, 60)) || GM_NAMES[program], pitches: s.pitches, onsets: s.onsets }
+  })
+  // About as many notes, nine in ten of them the same keys within a thirty-second of each other: a doubling, often
+  // played a few ticks late to thicken the sound.
+  const near = midi.ppq / 8
+  const doubles = (a: { pitches: number[]; onsets: Onsets }, b: { pitches: number[]; onsets: Onsets }) => {
+    const most = Math.max(a.pitches.length, b.pitches.length)
+    if (Math.min(a.pitches.length, b.pitches.length) < most * 0.9) return false
+    let same = 0
+    for (const [pitch, ons] of a.onsets) {
+      const other = b.onsets.get(pitch) ?? []
+      let j = 0
+      for (const on of ons) {
+        while (j < other.length && other[j] < on - near) j++
+        if (j < other.length && other[j] <= on + near) {
+          same++
+          j++
+        }
+      }
+    }
+    return same >= most * 0.9
+  }
+
+  type Group = PartGroup & { pitches: number[]; onsets: Onsets }
+  const groups: Group[] = []
+  const pianos = info.filter((s) => isPiano(s.program))
+  if (pianos.length) {
+    const main = pianos.reduce((a, b) => (b.pitches.length > a.pitches.length ? b : a))
+    groups.push({
+      name: pianos.length === 1 && info.length > 1 ? main.name : 'Piano',
+      program: main.program,
+      streams: pianos.map((s) => s.stream),
+      grand: true,
+      pitches: pianos.flatMap((s) => s.pitches),
+      onsets: main.onsets,
+    })
+  }
+  for (const s of info) {
+    if (isPiano(s.program)) continue
+    if (groups.some((g) => doubles(g, s))) continue
+    groups.push({ name: s.name, program: s.program, streams: [s.stream], grand: isKeyboard(s.program) || spansBoth(s.pitches), pitches: s.pitches, onsets: s.onsets })
+  }
+  while (groups.length > MAX_PARTS) {
+    const smallest = groups.reduce((a, b) => (b.pitches.length < a.pitches.length ? b : a))
+    groups.splice(groups.indexOf(smallest), 1)
+    const m = median(smallest.pitches)
+    const into = groups.reduce((a, b) => (Math.abs(median(b.pitches) - m) < Math.abs(median(a.pitches) - m) ? b : a))
+    into.streams.push(...smallest.streams)
+    into.pitches.push(...smallest.pitches)
+    into.grand ||= spansBoth(into.pitches)
+  }
+  groups.sort((a, b) => Math.min(...a.streams) - Math.min(...b.streams))
+  const total = new Map<string, number>()
+  for (const g of groups) total.set(g.name, (total.get(g.name) ?? 0) + 1)
+  const seen = new Map<string, number>()
+  return groups.map((g) => {
+    const n = (seen.get(g.name) ?? 0) + 1
+    seen.set(g.name, n)
+    return { name: (total.get(g.name) ?? 0) > 1 ? `${g.name} ${n}` : g.name, program: g.program, streams: g.streams, grand: g.grand }
+  })
+}
+
 /** Positions are first worked out in 96ths of a quarter, where every grid and every bar lands on a whole number. */
 const FINE = 96
 
@@ -571,29 +731,37 @@ export function arrangeMidi(midi: MidiFile, fileName = ''): Arrangement {
     return kept
   }
   const all: Raw[] = pitched.map((n, i) => ({ pitch: n.pitch, on: ons[i], off: Math.min(at(n.off), ons[i] + LONGEST), start: 0, end: 0, stream: n.track * 16 + n.channel }))
-  const shared = gridsFor(ons)
+  const groups = groupParts(midi, pitched.map((n) => ({ stream: n.track * 16 + n.channel, pitch: n.pitch, on: n.on })))
 
-  // Staves: two streams that are plainly the hands keep their parts, else the notes, on one grid for now, are split
-  // by hand position. Then each staff gets its own grid, so triplets in one hand can sit over eighths in the other.
-  const merged = place(all.map((n) => ({ ...n })), shared)
-  const names = new Map<number, string>()
-  for (const n of merged) if (!names.has(n.stream)) names.set(n.stream, `${midi.tracks[n.stream >> 4]?.name ?? ''} ${midi.tracks[n.stream >> 4]?.instrument ?? ''}`)
-  const byStream = handStreams(merged, names)
-  const staffOf = byStream ? merged.map((n) => byStream.get(n.stream)!) : splitHands(merged, FINE)
-
-  const notes: PlacedNote[] = []
-  const spans: Record<Staff, Array<[number, number]>> = { 1: [], 2: [] }
-  const grids: Record<Staff, number[]> = { 1: shared, 2: shared }
-  for (const staff of [1, 2] as const) {
-    const mine = merged.filter((_, i) => staffOf[i] === staff).map((n) => ({ ...n }))
-    grids[staff] = gridsFor(mine.map((n) => n.on))
-    const placed = place(mine, grids[staff])
-    const v = voicesFor(placed, FINE)
-    spans[staff] = v.spans
-    placed.forEach((n, i) => notes.push({ pitch: n.pitch, start: n.start, end: v.end[i], stream: n.stream, staff, voice: v.voice[i] }))
-  }
-  notes.sort((a, b) => a.start - b.start || a.pitch - b.pitch)
-  const scoreEnd = notes.reduce((m, n) => Math.max(m, n.end), 0)
+  // Each part on grids of its own. A grand staff's notes go to the hands: two streams that are plainly the hands keep
+  // their parts, else the notes, on one grid for now, are split by hand position. Then each staff gets its own grid,
+  // so triplets in one hand can sit over eighths in the other.
+  const laid = groups.map((group) => {
+    const own = all.filter((n) => group.streams.includes(n.stream))
+    const shared = gridsFor(own.map((n) => n.on))
+    const merged = place(own.map((n) => ({ ...n })), shared)
+    let staffOf: Staff[] = merged.map((): Staff => 1)
+    if (group.grand) {
+      const names = new Map<number, string>()
+      for (const n of merged) if (!names.has(n.stream)) names.set(n.stream, `${midi.tracks[n.stream >> 4]?.name ?? ''} ${midi.tracks[n.stream >> 4]?.instrument ?? ''}`)
+      const byStream = handStreams(merged, names)
+      staffOf = byStream ? merged.map((n) => byStream.get(n.stream)!) : splitHands(merged, FINE)
+    }
+    const notes: PlacedNote[] = []
+    const spans: Record<Staff, Array<[number, number]>> = { 1: [], 2: [] }
+    const grids: Record<Staff, number[]> = { 1: shared, 2: shared }
+    for (const staff of group.grand ? ([1, 2] as const) : ([1] as const)) {
+      const mine = merged.filter((_, i) => staffOf[i] === staff).map((n) => ({ ...n }))
+      grids[staff] = gridsFor(mine.map((n) => n.on))
+      const placed = place(mine, grids[staff])
+      const v = voicesFor(placed, FINE)
+      spans[staff] = v.spans
+      placed.forEach((n, i) => notes.push({ pitch: n.pitch, start: n.start, end: v.end[i], stream: n.stream, staff, voice: v.voice[i] }))
+    }
+    notes.sort((a, b) => a.start - b.start || a.pitch - b.pitch)
+    return { group, shared, grids, notes, spans }
+  })
+  const scoreEnd = laid.reduce((m, part) => part.notes.reduce((e, n) => Math.max(e, n.end), m), 0)
   barsQ = barsQ.filter((b) => fine(b.start) < scoreEnd)
 
   // Key: the file's signature, unless it is only C major (often a default) and another key fits the notes far better.
@@ -639,47 +807,60 @@ export function arrangeMidi(midi: MidiFile, fileName = ''): Arrangement {
   })
   const end = bars[bars.length - 1].start + bars[bars.length - 1].length
 
-  // Pedal: down while any channel with notes holds it (from whichever track). A lift and press within a sixteenth
-  // reads as a change.
-  const channels = new Set(pitched.map((n) => n.channel))
-  const state = new Map<number, boolean>()
-  const moves: Array<{ q: number; down: boolean }> = []
-  for (const p of midi.pedal) {
-    if (!channels.has(p.channel)) continue
-    const was = [...state.values()].some(Boolean)
-    state.set(p.channel, p.down)
-    const now = [...state.values()].some(Boolean)
-    if (now !== was) moves.push({ q: Math.max(0, at(p.tick)), down: now })
-  }
-  for (let i = 1; i < moves.length; i++) if (moves[i].down && !moves[i - 1].down && moves[i].q - moves[i - 1].q <= 0.25) moves[i].q = moves[i - 1].q
-  const pedal = pedalMarks(moves.map((m) => ({ at: snap(m.q, shared, true), down: m.down })), end)
+  // Pedal, on a grand staff: down while any channel of its notes holds it (from whichever track). A lift and press
+  // within a sixteenth reads as a change.
+  const pedals = laid.map((part): PedalMark[] => {
+    if (!part.group.grand) return []
+    const channels = new Set(part.group.streams.map((stream) => stream & 15))
+    const state = new Map<number, boolean>()
+    const moves: Array<{ q: number; down: boolean }> = []
+    for (const p of midi.pedal) {
+      if (!channels.has(p.channel)) continue
+      const was = [...state.values()].some(Boolean)
+      state.set(p.channel, p.down)
+      const now = [...state.values()].some(Boolean)
+      if (now !== was) moves.push({ q: Math.max(0, at(p.tick)), down: now })
+    }
+    for (let i = 1; i < moves.length; i++) if (moves[i].down && !moves[i - 1].down && moves[i].q - moves[i - 1].q <= 0.25) moves[i].q = moves[i - 1].q
+    return pedalMarks(moves.map((m) => ({ at: snap(m.q, part.shared, true), down: m.down })), end)
+  })
 
-  // In as few divisions of the quarter as the positions allow.
-  const slots = (staff: Staff): Slot[] => slotsQ.map((s, i) => ({ start: fine(s.start), length: fine(s.length), grid: grids[staff][i] })).filter((s) => s.start < end)
-  const slotList = { 1: slots(1), 2: slots(2) }
+  // In as few divisions of the quarter as the positions allow. Every part has the same slots, on its own grids.
+  const slotsOf = (grids: number[]): Slot[] => slotsQ.map((s, i) => ({ start: fine(s.start), length: fine(s.length), grid: grids[i] })).filter((s) => s.start < end)
+  const shape = slotsOf(laid[0].grids[1])
   let unit = FINE
   for (const x of [
-    ...notes.flatMap((n) => [n.start, n.end]), ...bars.flatMap((b) => [b.start, b.length]), ...pedal.map((p) => p.at),
-    ...slotList[1].map((s) => s.length), ...slotList[1].map((s) => s.start),
+    ...laid.flatMap((part) => part.notes.flatMap((n) => [n.start, n.end])), ...bars.flatMap((b) => [b.start, b.length]),
+    ...pedals.flat().map((p) => p.at), ...shape.map((s) => s.length), ...shape.map((s) => s.start),
   ]) unit = gcd(unit, x)
   const scale = <T extends { start: number }>(xs: T[], keys: Array<keyof T>) => xs.map((x) => {
     const y = { ...x }
     for (const k of keys) (y[k] as number) = (x[k] as number) / unit
     return y
   })
-  const clef = (staff: Staff, treble: (m: number) => boolean) => {
+  const clef = (notes: PlacedNote[], staff: Staff, treble: (m: number) => boolean) => {
     const m = median(notes.filter((n) => n.staff === staff).map((n) => n.pitch))
     return Number.isNaN(m) ? (staff === 1 ? 'G' : 'F') : treble(m) ? 'G' : 'F'
   }
+  const parts = laid.map((part, i): ArrangedPart => {
+    const grand = part.group.grand
+    return {
+      name: part.group.name,
+      program: part.group.program,
+      staves: grand ? 2 : 1,
+      slots: { 1: scale(slotsOf(part.grids[1]), ['start', 'length']), 2: grand ? scale(slotsOf(part.grids[2]), ['start', 'length']) : [] },
+      notes: scale(part.notes, ['start', 'end']),
+      spans: { 1: part.spans[1].map(([a, b]) => [a / unit, b / unit]), 2: part.spans[2].map(([a, b]) => [a / unit, b / unit]) },
+      pedal: pedals[i].map((p) => ({ ...p, at: p.at / unit })),
+      // One staff reads in treble from G3 up.
+      clefs: grand ? { 1: clef(part.notes, 1, (m) => m >= 57), 2: clef(part.notes, 2, (m) => m >= 60) } : { 1: clef(part.notes, 1, (m) => m >= 55), 2: 'F' },
+    }
+  })
   return {
     title: titleOf(midi, fileName),
     divisions: FINE / unit,
     bars: scale(bars, ['start', 'length']),
-    slots: { 1: scale(slotList[1], ['start', 'length']), 2: scale(slotList[2], ['start', 'length']) },
-    notes: scale(notes, ['start', 'end']),
-    spans: { 1: spans[1].map(([a, b]) => [a / unit, b / unit]), 2: spans[2].map(([a, b]) => [a / unit, b / unit]) },
-    pedal: pedal.map((p) => ({ ...p, at: p.at / unit })),
-    clefs: { 1: clef(1, (m) => m >= 57), 2: clef(2, (m) => m >= 60) },
+    parts,
   }
 }
 
@@ -947,48 +1128,39 @@ function metronome(bar: Meter): string {
     `<per-minute>${Math.round(perMinute)}</per-minute></metronome></direction-type><staff>1</staff><sound tempo="${bar.tempo}"/></direction>`
 }
 
-/** The arrangement as a MusicXML score. */
-export function arrangementToMusicXml(arr: Arrangement): string {
-  const w = new Writer(arr)
+/** One part's bars: its staves' voices, and in the first part the tempo; key and meter are the same in every part. */
+function partMeasures(arr: Arrangement, part: ArrangedPart, w: Writer, meters: Meter[], tempos: string[] | null): string[] {
   const chords: Record<Staff, [Array<{ start: number; end: number; pitches: number[] }>, Array<{ start: number; end: number; pitches: number[] }>]> = { 1: [[], []], 2: [[], []] }
-  for (const n of arr.notes) {
+  for (const n of part.notes) {
     const list = chords[n.staff][n.voice - 1]
     const last = list[list.length - 1]
     if (last && last.start === n.start) last.pitches.push(n.pitch)
     else list.push({ start: n.start, end: n.end, pitches: [n.pitch] })
   }
-  const meters = arr.bars.map((b) => meterOf(b, arr.divisions))
+  const staves: Staff[] = part.staves === 2 ? [1, 2] : [1]
   const scoreEnd = arr.bars[arr.bars.length - 1].start + arr.bars[arr.bars.length - 1].length
-  let shownTempo = meters[0].tempo
-  let soundTempo = meters[0].tempo
 
-  const measures = meters.map((bar, index) => {
+  return meters.map((bar, index) => {
     const prev = meters[index - 1]
     const out: string[] = []
     const keyXml = `<key><fifths>${bar.key.fifths}</fifths><mode>${bar.key.minor ? 'minor' : 'major'}</mode></key>`
     const timeXml = `<time><beats>${bar.count}</beats><beat-type>${bar.unit}</beat-type></time>`
     if (!prev) {
-      out.push(`<attributes><divisions>${arr.divisions}</divisions>${keyXml}${timeXml}<staves>2</staves>` +
-        `<clef number="1">${CLEF[arr.clefs[1]]}</clef><clef number="2">${CLEF[arr.clefs[2]]}</clef></attributes>`, metronome(bar))
+      const clefs = part.staves === 2
+        ? `<staves>2</staves><clef number="1">${CLEF[part.clefs[1]]}</clef><clef number="2">${CLEF[part.clefs[2]]}</clef>`
+        : `<clef>${CLEF[part.clefs[1]]}</clef>`
+      out.push(`<attributes><divisions>${arr.divisions}</divisions>${keyXml}${timeXml}${clefs}</attributes>`)
     } else {
       const keyChanged = prev.key.fifths !== bar.key.fifths || prev.key.minor !== bar.key.minor
       const meterChanged = prev.count !== bar.count || prev.unit !== bar.unit
       if (keyChanged || meterChanged) out.push(`<attributes>${keyChanged ? keyXml : ''}${meterChanged ? timeXml : ''}</attributes>`)
-      // Verovio plays one tempo a bar. Show a new one when it moves a tenth and settles; else only sound it.
-      const next = meters[index + 1]
-      if (Math.abs(bar.tempo - shownTempo) >= shownTempo * 0.1 && (!next || Math.abs(next.tempo - bar.tempo) < bar.tempo * 0.02)) {
-        out.push(metronome(bar))
-        shownTempo = soundTempo = bar.tempo
-      } else if (Math.abs(bar.tempo - soundTempo) > soundTempo * 0.002) {
-        out.push(`<sound tempo="${bar.tempo}"/>`)
-        soundTempo = bar.tempo
-      }
     }
+    if (tempos?.[index]) out.push(tempos[index])
 
     const writes: string[] = []
-    for (const staff of [1, 2] as const) {
-      const first = w.voiceBar(chords[staff][0], bar, arr.slots[staff], null)
-      const second = w.voiceBar(chords[staff][1], bar, arr.slots[staff], arr.spans[staff])
+    for (const staff of staves) {
+      const first = w.voiceBar(chords[staff][0], bar, part.slots[staff], null)
+      const second = w.voiceBar(chords[staff][1], bar, part.slots[staff], part.spans[staff])
       markAccidentals([...first, ...second], bar.key)
       for (const [k, pieces] of [first, second].entries()) {
         if (!pieces.length) continue
@@ -1002,7 +1174,7 @@ export function arrangementToMusicXml(arr: Arrangement): string {
 
     // Pedal marks under the lower staff, written last: step back to each one and forward again.
     const barEnd = bar.start + bar.length
-    for (const m of arr.pedal) {
+    for (const m of part.pedal) {
       if (m.at < bar.start || m.at > barEnd || (m.at === barEnd && barEnd !== scoreEnd)) continue
       const back = barEnd - m.at
       const direction = `<direction placement="below"><direction-type><pedal type="${m.type}" line="no" sign="yes"/></direction-type>` +
@@ -1012,13 +1184,44 @@ export function arrangementToMusicXml(arr: Arrangement): string {
     const number = arr.bars[0].pickup ? index : index + 1
     return `<measure number="${number}"${bar.pickup ? ' implicit="yes"' : ''}>\n${out.join('\n')}\n</measure>`
   })
+}
+
+/** The arrangement as a MusicXML score: a part for each instrument, each on a MIDI channel of its own. */
+export function arrangementToMusicXml(arr: Arrangement): string {
+  const w = new Writer(arr)
+  const meters = arr.bars.map((b) => meterOf(b, arr.divisions))
+
+  // Verovio plays one tempo a bar. Show a new one when it moves a tenth and settles; else only sound it.
+  let shownTempo = meters[0].tempo
+  let soundTempo = meters[0].tempo
+  const tempos = meters.map((bar, index) => {
+    if (!index) return metronome(bar)
+    const next = meters[index + 1]
+    if (Math.abs(bar.tempo - shownTempo) >= shownTempo * 0.1 && (!next || Math.abs(next.tempo - bar.tempo) < bar.tempo * 0.02)) {
+      shownTempo = soundTempo = bar.tempo
+      return metronome(bar)
+    }
+    if (Math.abs(bar.tempo - soundTempo) > soundTempo * 0.002) {
+      soundTempo = bar.tempo
+      return `<sound tempo="${bar.tempo}"/>`
+    }
+    return ''
+  })
+
+  // MIDI channels 1 to 16, leaving out 10, the drums.
+  const channel = (i: number) => (i < 9 ? i + 1 : i + 2)
+  const list = arr.parts.map((part, i) => {
+    const name = escapeXml(part.name)
+    return `<score-part id="P${i + 1}"><part-name>${name}</part-name><score-instrument id="P${i + 1}-I1"><instrument-name>${name}</instrument-name></score-instrument>` +
+      `<midi-instrument id="P${i + 1}-I1"><midi-channel>${channel(i)}</midi-channel><midi-program>${part.program + 1}</midi-program></midi-instrument></score-part>`
+  })
+  const parts = arr.parts.map((part, i) => `<part id="P${i + 1}">\n${partMeasures(arr, part, w, meters, i === 0 ? tempos : null).join('\n')}\n</part>`)
 
   return '<?xml version="1.0" encoding="UTF-8"?>\n<score-partwise version="4.0">\n' +
     `<work><work-title>${escapeXml(arr.title)}</work-title></work>\n` +
     '<identification><encoding><software>Étude, converted from MIDI</software></encoding></identification>\n' +
-    '<part-list><score-part id="P1"><part-name>Piano</part-name><score-instrument id="P1-I1"><instrument-name>Piano</instrument-name></score-instrument>' +
-    '<midi-instrument id="P1-I1"><midi-channel>1</midi-channel><midi-program>1</midi-program></midi-instrument></score-part></part-list>\n' +
-    `<part id="P1">\n${measures.join('\n')}\n</part>\n</score-partwise>\n`
+    `<part-list>${list.join('\n')}</part-list>\n` +
+    `${parts.join('\n')}\n</score-partwise>\n`
 }
 
 /** A MIDI file's bytes as MusicXML text, for Verovio. Throws a MidiError, worded to follow "Could not open x:", when it cannot. */

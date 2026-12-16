@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { bakePool, type FromPool } from '../hands/bakePool'
 import { pinsFor, pinsVersion } from '../hands/pins'
 import { HINT, NEXT, type FromView, type PointerData, type ToView } from '../hands/view3dProtocol'
-import { handOf } from '../score/build'
+import { handOf, singleHand } from '../score/build'
 import type { PedalSpan, Score } from '../score/types'
 import type { PracticeEngine } from '../practice/engine'
 import type { Session } from '../session'
@@ -187,7 +187,8 @@ export default function HandsView({ session, roll = false }: { session: Session;
       const hiddenStaff = two && p.hands !== 'both' ? part!.staves[p.hands === 'right' ? 1 : 0] : -1
       const next: Array<[number, string]> = []
       const shown = p.targets ? (e.currentStep()?.notes ?? []).filter((n) => !e.results.has(n.id)) : e.hint()
-      for (const n of shown) if (n.staff !== hiddenStaff) next.push([n.pitch, p.targets ? NEXT[handOf(s, n.staff) ?? 'single'] : HINT])
+      const single = singleHand(s, session.partIndex, p.hands)
+      for (const n of shown) if (n.staff !== hiddenStaff) next.push([n.pitch, p.targets ? NEXT[handOf(s, n.staff) ?? single ?? 'single'] : HINT])
       send({
         type: 'frame',
         state: {

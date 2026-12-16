@@ -57,6 +57,8 @@ function notes(list: Array<[number, number, number]>, channel = 0, velocity = 80
   ])
 }
 const pedal = (q: number, down: boolean, channel = 0): Event => ({ q, bytes: [0xb0 | channel, 64, down ? 127 : 0], order: down ? 2 : 0 })
+/** A program change (0 to 127) before the notes at the same moment. */
+const program = (q: number, value: number, channel = 0): Event => ({ q, bytes: [0xc0 | channel, value], order: -1 })
 
 /** A format 1 file: a conductor track, then one track per entry. */
 function song(conductor: Event[], tracks: Event[][], ppq = 480): Uint8Array {
@@ -313,18 +315,24 @@ describe('key and spelling', () => {
 // --- Converting ---------------------------------------------------------------------------------------------------
 
 /** Every voice of every bar fills the bar exactly. */
+/** Every voice of every staff of every part fills each bar exactly. */
 function checkBars(xml: string, arr: Arrangement) {
-  const measures = [...xml.matchAll(/<measure number="(\d+)"[^>]*>([\s\S]*?)<\/measure>/g)]
-  expect(measures).toHaveLength(arr.bars.length)
-  measures.forEach(([, , body], i) => {
-    const sums = new Map<string, number>()
-    for (const m of body.replace(/<backup>[\s\S]*?<\/backup>/g, '').matchAll(/<(note|forward)>([\s\S]*?)<\/\1>/g)) {
-      if (m[2].includes('<chord/>') || !m[2].includes('<voice>')) continue // a pedal mark's step forward
-      const key = /<staff>(\d)<\/staff>/.exec(m[2])![1] + '/' + /<voice>(\d)<\/voice>/.exec(m[2])![1]
-      sums.set(key, (sums.get(key) ?? 0) + Number(/<duration>(\d+)<\/duration>/.exec(m[2])![1]))
-    }
-    for (const total of sums.values()) expect(total, `bar ${i + 1}`).toBe(arr.bars[i].length)
-    expect(sums.has('1/1') && sums.has('2/5'), `bar ${i + 1}`).toBe(true)
+  const parts = [...xml.matchAll(/<part id="P(\d+)">([\s\S]*?)<\/part>/g)]
+  expect(parts).toHaveLength(arr.parts.length)
+  parts.forEach(([, number, body]) => {
+    const part = arr.parts[Number(number) - 1]
+    const measures = [...body.matchAll(/<measure number="(\d+)"[^>]*>([\s\S]*?)<\/measure>/g)]
+    expect(measures).toHaveLength(arr.bars.length)
+    measures.forEach(([, , bar], i) => {
+      const sums = new Map<string, number>()
+      for (const m of bar.replace(/<backup>[\s\S]*?<\/backup>/g, '').matchAll(/<(note|forward)>([\s\S]*?)<\/\1>/g)) {
+        if (m[2].includes('<chord/>') || !m[2].includes('<voice>')) continue // a pedal mark's step forward
+        const key = /<staff>(\d)<\/staff>/.exec(m[2])![1] + '/' + /<voice>(\d)<\/voice>/.exec(m[2])![1]
+        sums.set(key, (sums.get(key) ?? 0) + Number(/<duration>(\d+)<\/duration>/.exec(m[2])![1]))
+      }
+      for (const total of sums.values()) expect(total, `${part.name}, bar ${i + 1}`).toBe(arr.bars[i].length)
+      expect(sums.has('1/1') && (part.staves === 1 || sums.has('2/5')), `${part.name}, bar ${i + 1}`).toBe(true)
+    })
   })
 }
 
@@ -335,7 +343,7 @@ describe('midiToMusicXml', () => {
     const arr = arrangeMidi(parseMidi(song([tempo(0, 100)], [notes(melody)])), 'scale.mid')
     expect(arr.divisions % 2).toBe(0)
     const d = arr.divisions
-    expect(arr.notes.map((n) => [n.pitch, n.start / d, n.end / d])).toEqual(melody.map(([p], i) => [p, i * 0.5, i * 0.5 + 0.5]))
+    expect(arr.parts[0].notes.map((n) => [n.pitch, n.start / d, n.end / d])).toEqual(melody.map(([p], i) => [p, i * 0.5, i * 0.5 + 0.5]))
     expect(arr.bars).toHaveLength(1)
     expect(arr.bars[0].tempo).toBe(100)
   })
@@ -344,7 +352,7 @@ describe('midiToMusicXml', () => {
     const file = song([trackName('Lullaby'), meter(0, 3, 4)], [[trackName('Piano'), ...notes([[72, 6, 3]])], notes([[36, 0, 1]], 9)])
     const arr = arrangeMidi(parseMidi(file), 'x.mid')
     expect(arr.title).toBe('Lullaby')
-    expect(arr.notes.map((n) => [n.pitch, n.start])).toEqual([[72, 0]])
+    expect(arr.parts.map((p) => p.notes.map((n) => [n.pitch, n.start]))).toEqual([[[72, 0]]])
     expect(arr.bars.map((b) => [b.count, b.unit])).toEqual([[3, 4]])
     // A generic name gives way to the file's.
     expect(arrangeMidi(parseMidi(song([trackName('Track 1')], [notes([[72, 0, 1]])])), 'C:\\music\\Air on G.mid').title).toBe('Air on G')
@@ -380,7 +388,7 @@ describe('midiToMusicXml', () => {
   it('writes triplets where the file has them and straight notes elsewhere', () => {
     const file = song([], [notes([[72, 0, 1 / 3], [74, 1 / 3, 1 / 3], [76, 2 / 3, 1 / 3], [77, 1, 0.5], [79, 1.5, 0.5], [77, 2, 2]])])
     const arr = arrangeMidi(parseMidi(file))
-    expect(arr.slots[1].slice(0, 2).map((s) => s.grid)).toEqual([3, 2])
+    expect(arr.parts[0].slots[1].slice(0, 2).map((s) => s.grid)).toEqual([3, 2])
     const xml = arrangementToMusicXml(arr)
     checkBars(xml, arr)
     expect(xml.match(/<tuplet type="start"\/>/g)).toHaveLength(1)
@@ -423,10 +431,10 @@ describe('midiToMusicXml', () => {
   it('splits the hands of a single-track file and keeps a two-track file as written', async () => {
     const both = notes([[72, 0, 1], [48, 0, 2], [74, 1, 1], [76, 2, 1], [43, 2, 2], [77, 3, 1]])
     const one = arrangeMidi(parseMidi(smf(0, 480, [track(both, 480)])))
-    expect(one.notes.map((n) => [n.pitch, n.staff])).toEqual([[48, 2], [72, 1], [74, 1], [43, 2], [76, 1], [77, 1]])
+    expect(one.parts[0].notes.map((n) => [n.pitch, n.staff])).toEqual([[48, 2], [72, 1], [74, 1], [43, 2], [76, 1], [77, 1]])
     // Two tracks that are the hands, even where the right hand goes low.
     const two = arrangeMidi(parseMidi(song([], [[trackName('RH'), ...notes([[72, 0, 1], [55, 1, 1]])], [trackName('LH'), ...notes([[48, 0, 2]])]])))
-    expect(two.notes.map((n) => [n.pitch, n.staff])).toEqual([[48, 2], [72, 1], [55, 1]])
+    expect(two.parts[0].notes.map((n) => [n.pitch, n.staff])).toEqual([[48, 2], [72, 1], [55, 1]])
   })
 
   it('handles meters, odd lengths and a random piece without losing time', () => {
@@ -443,8 +451,99 @@ describe('midiToMusicXml', () => {
       const xml = arrangementToMusicXml(arr)
       checkBars(xml, arr)
       expect(arr.bars.every((b) => b.count === count && b.unit === unit)).toBe(true)
-      expect(arr.pedal.map((p) => p.type)).toEqual(['start', 'change', 'stop'])
+      expect(arr.parts[0].pedal.map((p) => p.type)).toEqual(['start', 'change', 'stop'])
     }
+  })
+})
+
+describe('MIDI parts', () => {
+  // A quartet: piano hands on two tracks, a violin, a cello on a track with a generic name, and drums.
+  const quartet = () => song([trackName('Evening'), meter(0, 4, 4), tempo(0, 96)], [
+    [trackName('Piano RH'), program(0, 0), ...notes([[72, 0, 1], [74, 1, 1], [76, 2, 2], [77, 4, 4]])],
+    [trackName('Piano LH'), program(0, 0, 1), ...notes([[48, 0, 4], [43, 4, 4]], 1), pedal(0, true, 1), pedal(7.9, false, 1)],
+    [trackName('Violin'), program(0, 40, 2), ...notes([[79, 0, 2], [81, 2, 2], [83, 4, 4]], 2)],
+    [trackName('Track 4'), program(0, 42, 3), ...notes([[48, 0, 2], [50, 2, 2], [43, 4, 4]], 3)],
+    notes([[36, 0, 1], [38, 1, 1]], 9),
+  ])
+
+  it('makes the pianos one part on a grand staff and every other instrument a part of its own', () => {
+    const arr = arrangeMidi(parseMidi(quartet()), 'evening.mid')
+    expect(arr.parts.map((p) => [p.name, p.program, p.staves, p.clefs[1]])).toEqual([
+      ['Piano', 0, 2, 'G'],
+      ['Violin', 40, 1, 'G'],
+      // A generic track name gives way to the instrument's.
+      ['Cello', 42, 1, 'F'],
+    ])
+    const [piano, violin, cello] = arr.parts
+    const d = arr.divisions
+    expect(piano.notes.map((n) => [n.pitch, n.staff])).toEqual([[48, 2], [72, 1], [74, 1], [76, 1], [43, 2], [77, 1]])
+    expect(piano.pedal.map((p) => [p.type, p.at / d])).toEqual([['start', 0], ['stop', 8]])
+    expect(violin.notes.map((n) => [n.pitch, n.start / d, n.end / d, n.staff])).toEqual([[79, 0, 2, 1], [81, 2, 4, 1], [83, 4, 8, 1]])
+    expect(violin.pedal).toEqual([])
+    expect(cello.notes.map((n) => n.pitch)).toEqual([48, 50, 43])
+    expect(arr.bars).toHaveLength(2)
+
+    const xml = arrangementToMusicXml(arr)
+    checkBars(xml, arr)
+    expect([...xml.matchAll(/<part-name>([^<]*)<\/part-name>/g)].map((m) => m[1])).toEqual(['Piano', 'Violin', 'Cello'])
+    expect([...xml.matchAll(/<midi-channel>(\d+)<\/midi-channel><midi-program>(\d+)<\/midi-program>/g)].map((m) => [m[1], m[2]]))
+      .toEqual([['1', '1'], ['2', '41'], ['3', '43']])
+    // The tempo is marked once, in the first part.
+    expect(xml.match(/<metronome>/g)).toHaveLength(1)
+  })
+
+  it('names the parts of a one-track file by their sounds, and gives a keyboard or a wide part a grand staff', () => {
+    const file = smf(0, 480, [track([
+      trackName('My Song'),
+      program(0, 73), program(0, 19, 1), program(0, 48, 2),
+      ...notes([[84, 0, 1], [86, 1, 1], [88, 2, 2]]),
+      ...notes([[60, 0, 4], [36, 0, 4]], 1),
+      ...notes([[40, 0, 1], [76, 1, 1], [43, 2, 1], [79, 3, 1]], 2),
+    ], 480)])
+    const arr = arrangeMidi(parseMidi(file))
+    expect(arr.parts.map((p) => [p.name, p.program, p.staves])).toEqual([['Flute', 73, 1], ['Church Organ', 19, 2], ['Strings', 48, 2]])
+    checkBars(arrangementToMusicXml(arr), arr)
+  })
+
+  it('keeps a file without programs, or with only pianos, as one piano part', () => {
+    const plain = arrangeMidi(parseMidi(song([], [notes([[72, 0, 1]]), notes([[48, 0, 1]], 1)])))
+    expect(plain.parts.map((p) => [p.name, p.program, p.staves])).toEqual([['Piano', 0, 2]])
+    const pianos = arrangeMidi(parseMidi(song([], [[program(0, 1), ...notes([[72, 0, 1]])], [program(0, 0, 1), ...notes([[48, 0, 1]], 1)]])))
+    expect(pianos.parts).toHaveLength(1)
+  })
+
+  it('leaves out a channel that doubles another, even a little late, and numbers parts with the same name', () => {
+    const line: Array<[number, number, number]> = [[60, 0, 1], [62, 1, 1], [64, 2, 1], [65, 3, 1], [67, 4, 4]]
+    const file = smf(0, 480, [track([
+      program(0, 48), program(0, 48, 1), program(0, 73, 2), program(0, 73, 3),
+      ...notes(line), ...notes(line.map(([p, q, l]): [number, number, number] => [p, q + 0.06, l]), 1),
+      ...notes([[84, 0, 2], [86, 2, 2], [88, 4, 4]], 2), ...notes([[76, 0, 4], [77, 4, 4]], 3),
+    ], 480)])
+    const arr = arrangeMidi(parseMidi(file))
+    expect(arr.parts.map((p) => [p.name, p.notes.length])).toEqual([['Strings', 5], ['Flute 1', 3], ['Flute 2', 2]])
+    checkBars(arrangementToMusicXml(arr), arr)
+  })
+
+  it('folds the smallest parts into their nearest past fourteen', () => {
+    const tracks: Event[][] = []
+    for (let i = 0; i < 16; i++) {
+      const channel = i < 9 ? i : i + 1
+      if (channel > 15) break
+      tracks.push([program(0, 40 + i * 4, channel), ...notes(Array.from({ length: i + 1 }, (_, k): [number, number, number] => [60 + i, k, 1]), channel)])
+    }
+    const arr = arrangeMidi(parseMidi(song([], tracks)))
+    expect(arr.parts).toHaveLength(14)
+    expect(arr.parts.reduce((n, p) => n + p.notes.length, 0)).toBe(tracks.reduce((n, t) => n + t.length / 2 - 0.5, 0))
+    checkBars(arrangementToMusicXml(arr), arr)
+  })
+
+  it('reads back as a score with a part for each instrument', async () => {
+    const score = buildScore(await verovio(midiToMusicXml(quartet(), 'evening.mid')))
+    expect(score.parts.map((p) => [p.name, p.program, p.staves.length])).toEqual([['Piano', 0, 2], ['Violin', 40, 1], ['Cello', 42, 1]])
+    expect(score.bpm).toBe(96)
+    const byPart = (index: number) => score.notes.filter((n) => score.parts[index].staves.includes(n.staff)).map((n) => n.pitch)
+    expect(byPart(1)).toEqual([79, 81, 83])
+    expect(byPart(2)).toEqual([48, 50, 43])
   })
 })
 
@@ -552,7 +651,7 @@ describe.skipIf(!existsSync(lib('index.json')))('midiToMusicXml on library piece
   it('reads the sextuplet run in Für Elise as triplet sixteenths in 3/8', async () => {
     const r = await roundTrip('opentiles/fur-elise-complete.musicxml')
     expect(r.matched).toBe(1)
-    expect(r.arr.slots[1].some((s) => s.grid === 6)).toBe(true)
+    expect(r.arr.parts[0].slots[1].some((s) => s.grid === 6)).toBe(true)
   })
 
   it('recovers the written rhythm of an invention played with loose timing', async () => {

@@ -36,7 +36,8 @@ export class Synth {
   constructor() {
     this.master.connect(this.ctx.destination)
     this.fx = new FxChain(this.ctx, this.bus, this.master)
-    this.studio = new Studio(this.ctx, this.bus, this.fx, this.master, ECHO_CHANNEL)
+    // A strip per part, like the rest of the studio, is in local development only for now.
+    this.studio = new Studio(this.ctx, this.bus, this.fx, this.master, ECHO_CHANNEL, import.meta.env.DEV)
     this.studio.onRoute = () => {
       this.wire()
       this.restoreChannels()

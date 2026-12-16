@@ -1,5 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { readRecent } from '../recent'
+import { keptFiles, type KeptFile } from '../score/fileStore'
+import { isLocalId, localPiece } from '../score/scoreFile'
 import { ScoreSearch } from './ScoreSearch'
 import { dayKey, median, type PieceProgress } from '../progress/store'
 import { learningPaths } from '../learningPaths'
@@ -9,6 +11,8 @@ import { PathCards, PathDetail, PracticeRoutine } from './LearningPaths'
 import { TechniquePanel } from './Technique'
 import { isTechnique, techniqueFor } from '../practice/technique'
 import { OpenFileButton } from './OpenFile'
+import { LocalLibrary } from './LocalLibrary'
+import type { Picked } from '../score/gather'
 
 export interface PickOptions extends PracticeSetup {
   pathId?: string
@@ -89,6 +93,8 @@ function PracticeChart({ session, now }: { session: Session; now: number }) {
   )
 }
 
+export type LibraryTab = 'scores' | 'files' | 'practice'
+
 export function Library(props: {
   session: Session
   pieces: PieceEntry[]
@@ -100,6 +106,10 @@ export function Library(props: {
   /** A score from the player's own computer. */
   onFile: (file: File) => void
   onClose: () => void
+  /** The tab to open on. */
+  tab?: LibraryTab
+  /** Files dropped on the page, to add to the player's files as their tab opens. */
+  adding?: readonly Picked[] | null
 }) {
   const { session, pieces, currentId, onPick, onFile, onClose, pathId, onPath, loading } = props
   const progress = session.progress.all()
@@ -108,16 +118,31 @@ export function Library(props: {
   const [now] = useState(() => Date.now())
 
   const today = dayKey(now)
-  // Library pieces only: a file of the player's own cannot be opened again without the file.
-  // Any exercise played counts, listed in the library or built.
-  const entryOf = (id: string) => byId.get(id) ?? (isTechnique(id) ? techniqueFor(id) : undefined)
+  // Library pieces, any exercise played (listed in the library or built), and files of the player's own that this
+  // browser kept, with the title and composer the history has for them.
+  const [recentOpened] = useState(readRecent)
+  const [kept, setKept] = useState<ReadonlyMap<string, KeptFile>>(new Map())
+  useEffect(() => {
+    let live = true
+    void keptFiles().then((files) => live && setKept(files))
+    return () => {
+      live = false
+    }
+  }, [])
+  const keptEntry = (id: string): PieceEntry | undefined => {
+    const file = kept.get(id)
+    if (!file) return undefined
+    const heard = recentOpened.find((r) => r.id === id)
+    const piece = localPiece(id, file.name)
+    return { ...piece, title: heard?.title || piece.title, composer: heard?.composer ?? '' }
+  }
+  const entryOf = (id: string) => byId.get(id) ?? (isTechnique(id) ? techniqueFor(id) : undefined) ?? keptEntry(id)
   const recent = Object.entries(progress)
     .filter(([id]) => entryOf(id))
     .sort((a, b) => b[1].lastPlayed - a[1].lastPlayed)
     .slice(0, 4)
   // Scores from the library; the technique exercises stay with practice.
   const scores = useMemo(() => pieces.filter((p) => !isTechnique(p.id)), [pieces])
-  const [recentOpened] = useState(readRecent)
   const daily = dailySet(scores, progress, today)
   const log = session.progress.dayLog()
   const streak = session.progress.streak(now)
@@ -126,7 +151,7 @@ export function Library(props: {
     Array.from({ length: 7 }, (_, i) => log[dayKey(now - i * 86_400_000)]?.ms ?? 0).reduce((a, b) => a + b, 0) / 60_000,
   )
   const activePath = learningPaths.find((path) => path.id === pathId)
-  const [tab, setTab] = useState<'scores' | 'practice'>(activePath ? 'practice' : 'scores')
+  const [tab, setTab] = useState<LibraryTab>(props.tab ?? (activePath ? 'practice' : 'scores'))
 
   return (
     <div className="overlay" onMouseDown={onClose}>
@@ -135,6 +160,7 @@ export function Library(props: {
         <header>
           <div className="library-tabs" role="tablist" aria-label="Library">
             <button role="tab" id="library-tab-scores" aria-selected={tab === 'scores'} aria-controls="library-scores" onClick={() => setTab('scores')}>Scores</button>
+            <button role="tab" id="library-tab-files" aria-selected={tab === 'files'} aria-controls="library-files" onClick={() => setTab('files')}>Your files</button>
             <button role="tab" id="library-tab-practice" aria-selected={tab === 'practice'} aria-controls="library-practice" onClick={() => setTab('practice')}>Practice</button>
           </div>
           <OpenFileButton className="chip open-file" onFile={onFile}><OpenFileIcon /> Open a score</OpenFileButton>
@@ -144,6 +170,11 @@ export function Library(props: {
           <div className="library-body scores" role="tabpanel" id="library-scores" aria-labelledby="library-tab-scores">
             <ScoreSearch variant="panel" autoFocus pieces={scores} progress={progress} recent={recentOpened} currentId={currentId}
               loading={loading} onPick={(p) => onPick(p)} />
+          </div>
+        )}
+        {tab === 'files' && (
+          <div className="library-body files" role="tabpanel" id="library-files" aria-labelledby="library-tab-files">
+            <LocalLibrary currentId={currentId} adding={props.adding} onPick={(p) => onPick(p)} />
           </div>
         )}
         {tab === 'practice' && <div className="library-body" role="tabpanel" id="library-practice" aria-labelledby="library-tab-practice">
@@ -187,7 +218,7 @@ export function Library(props: {
                       return (
                         <button key={id} className={`card ${id === currentId ? 'current' : ''}`} onClick={() => onPick(p)}>
                           <strong>{p.title}</strong>
-                          <small>{p.composer}</small>
+                          <small>{p.composer || (isLocalId(id) ? p.source : '')}</small>
                           <span className="meta">
                             {pr.best !== null ? <b>Best {pr.best}%</b> : <b>No completed run</b>}
                             <span>{pr.passes.length} {pr.passes.length === 1 ? 'run' : 'runs'} · {ago(pr.lastPlayed, now)}</span>

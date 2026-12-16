@@ -25,6 +25,8 @@ export interface StripPlan {
   useSound: boolean
   /** What it had that Étude left out, e.g. “Melodyne (no web match)”. */
   skipped: string[]
+  /** The score part it was made for, on a strip per part. */
+  part?: number
 }
 
 export interface StudioPlan {
@@ -250,4 +252,59 @@ export async function planStudio(
     master: { volumeDb: master?.volumeDb ?? 0, ...masterDevices },
     ignored,
   }
+}
+
+/** The bus every part's strip sends to, on strips made from a score's parts. */
+export const ROOM_BUS = 'room'
+const PART_COLORS = ['#e0b050', '#6fa8dc', '#93c47d', '#e06666', '#8e7cc3', '#f6b26b', '#76a5af', '#c27ba0']
+/** How much of each part goes to the room, and how long it rings: measured to match the SoundFont's own reverb. */
+const ROOM_SEND_DB = -11
+const ROOM_DECAY = 2
+
+/**
+ * A strip for each of a score's parts, in order, all sending to a shared room, which stands in for the
+ * SoundFont's reverb that the parts' own outputs leave out. Parts with the same name are numbered.
+ */
+export function planPartStrips(parts: { index: number; name: string }[]): StripPlan[] {
+  const seen = new Map<string, number>()
+  const total = new Map<string, number>()
+  for (const part of parts) total.set(part.name, (total.get(part.name) ?? 0) + 1)
+  const strips = parts.map((part, i): StripPlan => {
+    const n = (seen.get(part.name) ?? 0) + 1
+    seen.set(part.name, n)
+    return {
+      id: `part-${part.index}`,
+      name: (total.get(part.name) ?? 0) > 1 ? `${part.name} ${n}` : part.name || `Part ${i + 1}`,
+      color: PART_COLORS[i % PART_COLORS.length],
+      bus: false,
+      volumeDb: 0,
+      pan: 0,
+      mute: false,
+      solo: false,
+      output: null,
+      sends: [{ to: ROOM_BUS, levelDb: ROOM_SEND_DB, pre: false }],
+      chain: [],
+      instrument: null,
+      useSound: false,
+      skipped: [],
+      part: part.index,
+    }
+  })
+  const room: StripPlan = {
+    id: ROOM_BUS,
+    name: 'Room',
+    color: '#8a8a8a',
+    bus: true,
+    volumeDb: 0,
+    pan: 0,
+    mute: false,
+    solo: false,
+    output: null,
+    sends: [],
+    chain: [{ key: 'web.reverb', on: true, state: state({ decay: ROOM_DECAY, dry: -60, wet: 0 }) }],
+    instrument: null,
+    useSound: false,
+    skipped: [],
+  }
+  return [...strips, room]
 }

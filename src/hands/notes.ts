@@ -24,15 +24,16 @@ export interface Slice {
 
 /**
  * Which hand plays each note of a part. A two-staff part gives the upper staff to the right hand and the
- * lower to the left; a single staff goes to the right hand unless it sits mostly below middle C.
+ * lower to the left; a single staff goes to the hand chosen for it, else to the right hand unless it sits mostly
+ * below middle C.
  */
-export function splitHands(score: Score, partIndex: number): Record<Side, HandNote[]> {
+export function splitHands(score: Score, partIndex: number, chosen?: Side): Record<Side, HandNote[]> {
   const part = score.parts[partIndex]
   const out: Record<Side, HandNote[]> = { left: [], right: [] }
   if (!part) return out
   const notes = score.notes.filter((n) => part.staves.includes(n.staff))
-  let single: Side = 'right'
-  if (part.staves.length !== 2 && notes.length) {
+  let single: Side = chosen ?? 'right'
+  if (part.staves.length !== 2 && notes.length && !chosen) {
     const sorted = notes.map((n) => n.pitch).sort((a, b) => a - b)
     single = sorted[sorted.length >> 1] < 57 ? 'left' : 'right'
   }

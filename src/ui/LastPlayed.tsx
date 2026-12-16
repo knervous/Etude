@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { StartLevel } from '../library/recommend'
 import { readRecent, timeAgo, type RecentPiece } from '../recent'
+import { keptFiles } from '../score/fileStore'
 import { OpenFileButton } from './OpenFile'
 import { Popover } from './Popover'
 
@@ -18,7 +19,7 @@ const HistoryIcon = () => (
 
 /**
  * The piece played last, to carry on with it, and the rest of the history in a dropdown. A file of the player's
- * own is not kept, so its entry asks for the file again.
+ * own opens from what this browser kept of it; one it no longer has asks for the file again.
  */
 export function LastPlayed({ disabled, onPiece, onFile, onStart, starting, startError }: {
   disabled: boolean
@@ -32,6 +33,16 @@ export function LastPlayed({ disabled, onPiece, onFile, onStart, starting, start
 }) {
   const [recent] = useState(readRecent)
   const [now] = useState(() => Date.now())
+  const [kept, setKept] = useState<ReadonlySet<string>>(new Set())
+  useEffect(() => {
+    let live = true
+    void keptFiles().then((files) => live && setKept(new Set(files.keys())))
+    return () => {
+      live = false
+    }
+  }, [])
+  /** A file this browser no longer has, which must be picked again. */
+  const gone = (p: RecentPiece) => !!p.file && !kept.has(p.id)
   if (!recent.length) return (
     <section className="last-played start-playing" aria-labelledby="start-playing-title">
       <div className="last-played-text">
@@ -50,7 +61,7 @@ export function LastPlayed({ disabled, onPiece, onFile, onStart, starting, start
   const [last, ...earlier] = recent
   const byline = (p: RecentPiece) => [p.file ? 'Your file' : p.composer, timeAgo(p.at, now)].filter(Boolean).join(' · ')
 
-  const entry = (p: RecentPiece) => p.file ? (
+  const entry = (p: RecentPiece) => gone(p) ? (
     <OpenFileButton className="history-item" disabled={disabled} onFile={onFile}>
       <b>{p.title}</b><small>{byline(p)} · open {p.file} again</small>
     </OpenFileButton>
@@ -68,7 +79,7 @@ export function LastPlayed({ disabled, onPiece, onFile, onStart, starting, start
         <span className="last-played-byline">{byline(last)}</span>
       </div>
       <div className="last-played-actions">
-        {last.file ? (
+        {gone(last) ? (
           <OpenFileButton className="feature-primary" disabled={disabled} onFile={onFile}>Open {last.file} again</OpenFileButton>
         ) : (
           <button className="feature-primary" disabled={disabled} onClick={() => onPiece(last.id)}>Continue <span aria-hidden="true">→</span></button>

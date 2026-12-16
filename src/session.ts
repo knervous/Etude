@@ -8,6 +8,7 @@ import { median, ProgressStore } from './progress/store'
 import { readRecent, withRecent, type RecentPiece } from './recent'
 import { buildScore } from './score/build'
 import { midiToMusicXml } from './score/midiImport'
+import { keepFile, keptFile } from './score/fileStore'
 import { isLocalId, isMidiFile, localPiece, localPieceId, scoreFileProblem } from './score/scoreFile'
 import type { PedalSpan, Score, ScoreNote } from './score/types'
 import { getToolkit, loadInto } from './score/verovio'
@@ -666,10 +667,10 @@ export class Session extends Emitter<Events> {
   private loaded: { data: ArrayBuffer; file: string } | null = null
 
   /**
-   * Opens a score from the player's own computer. The bytes stay in this page; the piece's id is made from
-   * them, so progress and settings come back when the same file is opened again.
+   * Opens a score from the player's own computer. The bytes stay on this device: kept in this browser so the
+   * history can open the file again, and the piece's id is made from them, so progress and settings come back.
    */
-  async loadFile(data: ArrayBuffer, name: string): Promise<void> {
+  async loadFile(data: ArrayBuffer, name: string, setup?: PracticeSetup): Promise<void> {
     const problem = scoreFileProblem(name, data.byteLength)
     let id = ''
     try {
@@ -682,6 +683,7 @@ export class Session extends Emitter<Events> {
       this.emit('change', undefined)
       return
     }
+    void keepFile(id, name, data)
     // A MIDI file becomes notation here and loads as MusicXML; the piece keeps the id of the MIDI file's bytes.
     if (isMidiFile(name)) {
       try {
@@ -692,7 +694,19 @@ export class Session extends Emitter<Events> {
         return
       }
     }
-    await this.load(localPiece(id, name), undefined, data)
+    await this.load(localPiece(id, name), setup, data)
+  }
+
+  /** Opens a file of the player's own that this browser kept. False, with an error to show, when it no longer has it. */
+  async openKept(id: string, setup?: PracticeSetup): Promise<boolean> {
+    const kept = await keptFile(id)
+    if (!kept) {
+      this.error = 'This browser no longer has that file. Open it again.'
+      this.emit('change', undefined)
+      return false
+    }
+    await this.loadFile(kept.data, kept.name, setup)
+    return true
   }
 
   dismissError(): void {
@@ -702,6 +716,11 @@ export class Session extends Emitter<Events> {
 
   /** Loads a piece from the library, or from a file's bytes when given (a file of the player's own). */
   async load(piece: PieceEntry, setup?: PracticeSetup, file?: ArrayBuffer): Promise<void> {
+    // A file of the player's own, picked from the history: from what this browser kept.
+    if (!file && isLocalId(piece.id)) {
+      await this.openKept(piece.id, setup)
+      return
+    }
     this.loadRequest?.abort()
     const request = new AbortController()
     this.loadRequest = request
@@ -805,7 +824,7 @@ export class Session extends Emitter<Events> {
 
   private applyPrograms(): void {
     if (!this.synth || !this.score) return
-    this.synth.studio.setParts(this.score.parts.map((p) => ({ index: p.index, name: p.name, program: p.program, channel: channelForPart(p.index) })), this.partIndex)
+    this.synth.studio.setParts(this.score.parts.map((p) => ({ index: p.index, name: p.name, program: p.program, channel: channelForPart(p.index) })), this.partIndex, this.piece?.id ?? null)
     for (const p of this.score.parts) this.synth.program(channelForPart(p.index), p.program)
     this.synth.program(ECHO_CHANNEL, 0)
   }

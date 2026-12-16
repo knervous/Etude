@@ -8,7 +8,7 @@ export interface RecentPiece {
   composer: string
   /** When it was last opened (ms since 1970). */
   at: number
-  /** A file of the player's own: its name, so they know which file to open again (it is not stored). */
+  /** A file of the player's own: its name, so they know which file to open again if this browser no longer has it. */
   file?: string
 }
 

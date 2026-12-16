@@ -11,16 +11,19 @@ import { Scrubber } from './ui/Scrubber'
 import { Calibration } from './ui/Calibration'
 import { LatencyTraceDialog } from './ui/LatencyTrace'
 import { KeyboardToggle, LoopChip, MetronomeToggle, Segmented, SettingsPanel, TempoControl } from './ui/Controls'
-import { HomeIcon, LibraryIcon, PauseIcon, PlayIcon, RestartIcon, SettingsIcon } from './ui/icons'
+import { HomeIcon, LibraryIcon, PauseIcon, PlayIcon, RestartIcon, SettingsIcon, StudioIcon } from './ui/icons'
 import { Popover } from './ui/Popover'
-import { StudioDialog } from './ui/StudioDialog'
-import { Library } from './ui/Library'
+import { Library, type LibraryTab } from './ui/Library'
+import type { Picked } from './score/gather'
 import { RollPane } from './ui/RollView'
 import { PaneDivider, PipWindow, StaffPane } from './ui/Layout'
 import { lowerPaneOf, PANE_NAMES, zoomBy } from './ui/layoutPrefs'
 import { SummaryPanel } from './ui/Summary'
 import { FileDrop } from './ui/OpenFile'
 import { techniqueCatalogue, techniqueFor } from './practice/technique'
+
+// The Studio dialog opens in local development only: loaded when it opens, not with the page.
+const StudioDialog = lazy(() => import('./ui/StudioDialog').then((m) => ({ default: m.StudioDialog })))
 
 // three.js and the hand model load only when the hands view is first opened.
 const HandsView = lazy(() => import('./ui/HandsView'))
@@ -77,6 +80,8 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
   const [, refresh] = useReducer((x: number) => x + 1, 0)
   const [pieces, setPieces] = useState<PieceEntry[]>([])
   const [libraryOpen, setLibraryOpen] = useState(browse)
+  /** The library's tab and files dropped to add, and a key that opens it afresh for each drop. */
+  const [libraryAt, setLibraryAt] = useState<{ tab?: LibraryTab; adding?: Picked[]; key: number }>({ key: 0 })
   const [pathId, setPathId] = useState<string | null>(initialPath ?? null)
   const [indexError, setIndexError] = useState<string | null>(null)
   const [attempt, retryIndex] = useReducer((n: number) => n + 1, 0)
@@ -85,7 +90,7 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
   const [calibrating, setCalibrating] = useState<'tap' | 'trace' | 'studio' | null>(null)
   const [fileNotice, setFileNotice] = useState<string | null>(null)
   // Once the player opens a file of their own, the featured piece no longer loads over it.
-  const ownFile = useRef(!!file)
+  const ownFile = useRef(!!file || (!!pieceId && isLocalId(pieceId)))
   const stageRef = useRef<HTMLElement>(null)
 
   // A score from the player's computer, dropped or picked in the studio.
@@ -104,6 +109,16 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
   useEffect(() => {
     if (file) readScoreFile(session, file, setFileNotice)
   }, [session, file])
+  // A file of the player's own from the home page's history, as this browser kept it; the featured piece if it's gone.
+  useEffect(() => {
+    if (file || !pieceId || !isLocalId(pieceId)) return
+    void session.openKept(pieceId).then((opened) => {
+      if (opened) return
+      setFileNotice('This browser no longer has that file. Open it again.')
+      ownFile.current = false
+      retryIndex()
+    })
+  }, [session, pieceId, file])
   // Results never pop up at the end of a piece: the player decides when they are done (Finish).
   // A learning-path lesson tracks practice while it is open.
   useEffect(() => session.setLesson(pathId !== null), [session, pathId])
@@ -269,20 +284,16 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
           ]}
         />
 
+        {/* The part to practice is picked by clicking its row in the notation. */}
         <div className="who">
-          {score && score.parts.length > 1 && (
-            <select className="part-select" aria-label="Part to practice" title="Choose the part you want to practice" value={session.partIndex} onChange={(e) => session.setPart(Number(e.target.value))}>
-              {score.parts.map((p) => (
-                <option key={p.index} value={p.index}>{p.name}</option>
-              ))}
-            </select>
-          )}
-          {twoHands && (
+          {part && (
             <Segmented<Hands>
               label="Hands"
               value={prefs.hands}
               onChange={(hands) => set({ hands })}
-              options={[['both', 'Both', 'Both hands (1)'], ['right', 'Right', 'Right hand (2)'], ['left', 'Left', 'Left hand (3)']]}
+              options={twoHands
+                ? [['both', 'Both', 'Both hands (1)'], ['right', 'Right', 'Right hand (2)'], ['left', 'Left', 'Left hand (3)']]
+                : [['both', 'Auto', 'The hand its range suits (1)'], ['right', 'Right', 'Play it with your right hand (2)'], ['left', 'Left', 'Play it with your left hand (3)']]}
             />
           )}
         </div>
@@ -313,8 +324,9 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
           </button>
         )}
         {import.meta.env.DEV && (
-          <button className="chip" onClick={() => setCalibrating('studio')} title="Mixer and effects for everything Étude plays (local development only)">
-            Studio
+          <button className="icon-button" onClick={() => setCalibrating('studio')} aria-label="Studio"
+            title="Studio: the mixer and effects for everything Étude plays (local development only)">
+            <StudioIcon />
           </button>
         )}
         <Popover label="Settings" button={<SettingsIcon />} className="settings-popover">
@@ -403,7 +415,7 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
 
       {calibrating === 'tap' && <Calibration session={session} onClose={() => setCalibrating(null)} />}
       {calibrating === 'trace' && <LatencyTraceDialog session={session} onClose={() => setCalibrating(null)} />}
-      {calibrating === 'studio' && <StudioDialog session={session} onClose={() => setCalibrating(null)} />}
+      {calibrating === 'studio' && <Suspense fallback={null}><StudioDialog session={session} onClose={() => setCalibrating(null)} /></Suspense>}
       {shownSummary && <SummaryPanel session={session} data={shownSummary} onClose={() => setShownSummary(null)}
         onPath={learningPaths.find((path) => path.id === pathId)?.steps.some((step) => step.id === shownSummary.pieceId)
           ? () => { setShownSummary(null); setLibraryOpen(true) }
@@ -416,9 +428,16 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
           pathId={pathId}
           onPath={setPathId}
           loading={!pieces.length && !indexError}
-          onClose={() => setLibraryOpen(false)}
+          key={libraryAt.key}
+          tab={libraryAt.tab}
+          adding={libraryAt.adding}
+          onClose={() => {
+            setLibraryOpen(false)
+            setLibraryAt((at) => ({ key: at.key }))
+          }}
           onPick={(p, options) => {
             setLibraryOpen(false)
+            setLibraryAt((at) => ({ key: at.key }))
             setFileNotice(null)
             setPathId(options?.pathId ?? null)
             void session.load(p, options)
@@ -426,7 +445,10 @@ export default function Studio({ browse, mode, initialPath, file, pieceId, onHom
           onFile={openFile}
         />
       )}
-      <FileDrop onFile={openFile} />
+      <FileDrop onFile={openFile} onMany={(adding) => {
+        setLibraryAt((at) => ({ tab: 'files', adding, key: at.key + 1 }))
+        setLibraryOpen(true)
+      }} />
     </div>
   )
 }

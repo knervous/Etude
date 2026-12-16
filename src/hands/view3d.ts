@@ -1,7 +1,7 @@
 import { EventDispatcher, type MeshStandardMaterial } from 'three'
 import handUrl from '../../public/hand.glb?url'
 import type { Result } from '../practice/engine'
-import { handOf } from '../score/build'
+import { handOf, otherStaves, singleHand } from '../score/build'
 import { glyphOf, type PedalSpan, type Score } from '../score/types'
 import { BAKED_SKIN, SKIN } from '../ui/skin'
 import { BakeStore, BAKE_CHUNK, BAKE_STEP, poseSize, readPose, rigData, writePose } from './bake'
@@ -229,8 +229,8 @@ class View {
   // The plan and its baking: the plan asked of the workers (its key), the store its poses arrive in, the size
   // its rigs were sent at, and the chunks asked for next.
   private readonly baker: Baker | null
-  private plan: { score: Score; part: number; tempo: number; size: string; pins: number; plan: PerformancePlan } | null = null
-  private pendingPlan: { score: Score; part: number; tempo: number; size: string; pins: number } | null = null
+  private plan: { score: Score; part: number; tempo: number; size: string; pins: number; single?: Side; plan: PerformancePlan } | null = null
+  private pendingPlan: { score: Score; part: number; tempo: number; size: string; pins: number; single?: Side } | null = null
   private pendingPins: ReadonlyMap<string, Finger> = new Map()
   private asked = ''
   private store: BakeStore | null = null
@@ -447,10 +447,13 @@ class View {
     view.keysOnly = keysOnly
     if (handsOn) this.load()
     const part = score.parts[state.part]
-    // One hand practised: the other hand and its notes are not shown at all.
+    // Only the chosen part is shown. One hand practised: the other hand and its notes are not shown at all. A part
+    // on one staff is played by the hand chosen for it.
     const two = part?.staves.length === 2
     const hiddenSide: Side | null = two && p.hands !== 'both' ? (p.hands === 'right' ? 'left' : 'right') : null
-    const hidden = new Set<number>(two && hiddenSide ? [part!.staves[hiddenSide === 'right' ? 0 : 1]] : [])
+    const hidden = new Set<number>([...otherStaves(score, state.part), ...(two && hiddenSide ? [part!.staves[hiddenSide === 'right' ? 0 : 1]] : [])])
+    const single = singleHand(score, state.part, p.hands)
+    const sideOf = (staff: number) => handOf(score, staff) ?? (single && part?.staves.includes(staff) ? single : null)
     const tempo = state.tempo
     const t = state.t
     const ahead = p.rollSeconds * 1000 * tempo
@@ -471,8 +474,8 @@ class View {
       }
       const pinned = this.pins.version
       const plan = this.plan
-      const key = `${this.scoreId}|${state.part}|${tempo}|${size}|${pinned}`
-      const stale = !plan || plan.score !== score || plan.part !== state.part || plan.tempo !== tempo || plan.size !== size || plan.pins !== pinned
+      const key = `${this.scoreId}|${state.part}|${tempo}|${size}|${pinned}|${single ?? ''}`
+      const stale = !plan || plan.score !== score || plan.part !== state.part || plan.tempo !== tempo || plan.size !== size || plan.pins !== pinned || plan.single !== single
       // The player's own fingers for this piece, from engraved notes to every pass through them.
       const pinsByNote = () => {
         const pins = new Map<string, Finger>()
@@ -486,16 +489,16 @@ class View {
         // The workers plan; the view keeps drawing (the old plan, or the keyboard alone) until they answer.
         const pins = pinsByNote()
         this.asked = key
-        this.pendingPlan = { score, part: state.part, tempo, size, pins: pinned }
+        this.pendingPlan = { score, part: state.part, tempo, size, pins: pinned, single }
         this.pendingPins = pins
         this.wanted = -Infinity
-        baker.postMessage({ type: 'plan', key, score, part: state.part, tempo, hand: size, pins, profile: this.profile, from: t } satisfies ToPool)
+        baker.postMessage({ type: 'plan', key, score, part: state.part, tempo, hand: size, pins, profile: this.profile, from: t, single } satisfies ToPool)
       } else if (stale && !baker) {
         if (this.planWait < 2) this.planWait++
         else {
           const pins = pinsByNote()
-          const made = planPerformance(score, state.part, { tempo, profile: this.profile, hand: size, pins })
-          this.plan = { score, part: state.part, tempo, size, pins: pinned, plan: made }
+          const made = planPerformance(score, state.part, { tempo, profile: this.profile, hand: size, pins, single })
+          this.plan = { score, part: state.part, tempo, size, pins: pinned, single, plan: made }
           this.planWait = 0
           this.lastKey = ''
           this.snap = true
@@ -600,7 +603,7 @@ class View {
         practised: new Set(state.practised),
         hidden,
         results: this.results,
-        handOf: (staff) => handOf(score, staff),
+        handOf: sideOf,
         labels: p.noteNames,
         // About 24 px (14 px of text) whatever the distance: scale = px · 2 tan(fov/2) / canvas height.
         labelScale: (24 * 2 * Math.tan((view.camera.fov * Math.PI) / 360)) / Math.max(1, this.size.h),
@@ -622,7 +625,7 @@ class View {
         if (n.onMs > t) break
         if (n.onMs + n.durMs <= t || hidden.has(n.staff) || mine.has(n.staff)) continue
         depth.set(n.pitch, 1)
-        tint.set(n.pitch, state.listen ? NEXT[handOf(score, n.staff) ?? 'single'] : OTHER)
+        tint.set(n.pitch, state.listen ? NEXT[sideOf(n.staff) ?? 'single'] : OTHER)
       }
     }
     for (const [pitch, color] of state.next) if (!held.has(pitch)) tint.set(pitch, color)

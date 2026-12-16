@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { parseProject, readDawProject } from './dawproject'
 import { EFFECTS } from './effectsCatalog'
-import { planStudio } from './studioPlan'
+import { planPartStrips, planStudio, ROOM_BUS } from './studioPlan'
 import { WEB_EFFECTS } from './webDevices'
 import { parseXml } from './xml'
-import { readZip } from './zip'
+import { readZip } from '../zip'
 
 const EFFECT_TYPES = [...WEB_EFFECTS, ...EFFECTS]
 
@@ -294,5 +294,21 @@ describe('planStudio routing', () => {
     expect(verb.sends).toEqual([])
     expect(verb.skipped).toEqual(['send to Echo (it would loop)'])
     expect(keys.instrument).toEqual({ from: 'Keys (CLAP)', sound: 'Piano', program: 0 })
+  })
+})
+
+describe('planPartStrips', () => {
+  it('gives each part a strip sending to a shared room, numbering parts with the same name', () => {
+    const strips = planPartStrips([{ index: 0, name: 'Violin' }, { index: 1, name: 'Violin' }, { index: 2, name: 'Cello' }])
+    expect(strips.map((s) => [s.id, s.name, s.part, s.bus])).toEqual([
+      ['part-0', 'Violin 1', 0, false],
+      ['part-1', 'Violin 2', 1, false],
+      ['part-2', 'Cello', 2, false],
+      [ROOM_BUS, 'Room', undefined, true],
+    ])
+    expect(strips[0].sends).toEqual([{ to: ROOM_BUS, levelDb: -11, pre: false }])
+    const room = strips[3]
+    expect(room.chain.map((e) => e.key)).toEqual(['web.reverb'])
+    expect(JSON.parse(atob(room.chain[0].state ?? ''))).toEqual({ decay: 2, dry: -60, wet: 0 })
   })
 })

@@ -214,6 +214,8 @@ export interface PlanOptions {
   params?: MotionParams
   /** Fingers the player chose, by note id. */
   pins?: ReadonlyMap<string, Finger>
+  /** The hand that plays a part on one staff, when the player chose one. */
+  single?: Side
   /**
    * Plan the motion of the notes starting in this span of score time only (ms), for a first look at a long piece
    * while the whole is planned: the fingering is still the whole piece's. A hand with no notes there plays the
@@ -225,9 +227,9 @@ export interface PlanOptions {
 const FINGERS: Finger[] = [1, 2, 3, 4, 5]
 
 export function planPerformance(score: Score, partIndex: number, options: PlanOptions = {}): PerformancePlan {
-  const { tempo = 1, hand = 'medium', profile = DEFAULT_PROFILE, params = DEFAULT_PARAMS, pins, window } = options
+  const { tempo = 1, hand = 'medium', profile = DEFAULT_PROFILE, params = DEFAULT_PARAMS, pins, window, single } = options
   const rules = etude(hand)
-  const split = splitHands(score, partIndex)
+  const split = splitHands(score, partIndex, single)
   const part = score.parts[partIndex]
   const fingering = new Map<string, Finger>()
   const candidates = new Map<string, Candidate[]>()

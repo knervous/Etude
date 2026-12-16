@@ -18,7 +18,7 @@ import type { HandSize } from './spec'
 
 export type ToWorker =
   | { type: 'rigs'; size: string; rigs: Record<Side, RigData> }
-  | { type: 'plan'; key: string; score: Score; part: number; tempo: number; hand: HandSize; pins: Map<string, Finger>; profile: HandProfile; window?: [number, number]; keep?: string }
+  | { type: 'plan'; key: string; score: Score; part: number; tempo: number; hand: HandSize; pins: Map<string, Finger>; profile: HandProfile; window?: [number, number]; keep?: string; single?: 'left' | 'right' }
   /** The plan to bake from now: given, or (without one) the plan this worker made under that key. */
   | { type: 'track'; key: string; hand: string; plan?: PerformancePlan }
   | { type: 'bake'; key: string; side: Side; chunk: number; keep?: string }
@@ -52,7 +52,7 @@ scope.onmessage = async (e: MessageEvent<ToWorker>) => {
     rigs = { left: rigFrom(m.rigs.left), right: rigFrom(m.rigs.right) }
     rigSize = m.size
   } else if (m.type === 'plan') {
-    const plan = planPerformance(m.score, m.part, { tempo: m.tempo, profile: m.profile, hand: m.hand, pins: m.pins, window: m.window })
+    const plan = planPerformance(m.score, m.part, { tempo: m.tempo, profile: m.profile, hand: m.hand, pins: m.pins, window: m.window, single: m.single })
     job = { key: m.key, hand: m.hand, plan }
     made.set(m.key, plan)
     for (const key of made.keys()) if (made.size > 3) made.delete(key)

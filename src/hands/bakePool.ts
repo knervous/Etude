@@ -23,7 +23,7 @@ import type { HandSize } from './spec'
 
 export type ToPool =
   | { type: 'rigs'; size: string; rigs: Record<Side, RigData> }
-  | { type: 'plan'; key: string; score: Score; part: number; tempo: number; hand: HandSize; pins: Map<string, Finger>; profile: HandProfile; from: number }
+  | { type: 'plan'; key: string; score: Score; part: number; tempo: number; hand: HandSize; pins: Map<string, Finger>; profile: HandProfile; from: number; single?: 'left' | 'right' }
   | { type: 'want'; key: string; t: number }
 
 export type FromPool =
@@ -185,7 +185,7 @@ export class BakePool {
 
   /** Takes a piece played before from the cache: its whole plan, and as many chunks as were baked. */
   private async fromCache(m: Extract<ToPool, { type: 'plan' }>, live: () => boolean): Promise<boolean> {
-    const kept = hashText(JSON.stringify([await this.version, m.score.parts, m.score.notes, m.part, m.tempo, m.hand, [...m.pins], m.profile]))
+    const kept = hashText(JSON.stringify([await this.version, m.score.parts, m.score.notes, m.part, m.tempo, m.hand, [...m.pins], m.profile, m.single ?? null]))
     if (this.asked !== m.key) return true
     this.kept = kept
     const hit = await this.load(kept)

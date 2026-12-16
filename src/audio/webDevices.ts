@@ -29,6 +29,8 @@ export const WEB_EFFECTS: EffectType[] = [
     description: 'The browser’s own compressor. It looks 6 ms ahead, so it delays the sound by that much.' },
   { key: 'web.limiter', name: 'Limiter', group: 'Dynamics', maker: 'Web Audio', bundle: WEB, pluginId: 'limiter',
     description: 'The browser’s compressor set hard, as a limiter. It looks 6 ms ahead, so it delays the sound by that much.' },
+  { key: 'web.reverb', name: 'Room', group: 'Reverb', maker: 'Web Audio', bundle: WEB, pluginId: 'reverb',
+    description: 'A room made by the browser’s convolver from a decaying noise burst. On a bus, turn Dry all the way down.' },
 ]
 
 export function isWebEffect(type: EffectType): boolean {
@@ -37,6 +39,7 @@ export function isWebEffect(type: EffectType): boolean {
 
 export function createWebDevice(ctx: AudioContext, type: EffectType): Device {
   if (type.pluginId === 'eq') return new WebEq(ctx)
+  if (type.pluginId === 'reverb') return new WebReverb(ctx)
   return new WebDynamics(ctx, type.pluginId === 'limiter')
 }
 
@@ -44,7 +47,7 @@ const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value
 const decode = <T,>(bytes: ArrayBuffer): T => JSON.parse(new TextDecoder().decode(bytes)) as T
 
 /** The settings a web device keeps, as bytes for a saved chain or a DAWproject import. */
-export function webDeviceState(settings: EqSettings | DynamicsSettings): ArrayBuffer {
+export function webDeviceState(settings: EqSettings | DynamicsSettings | ReverbSettings): ArrayBuffer {
   return encode(settings)
 }
 
@@ -310,5 +313,122 @@ class WebDynamics extends WebDevice {
       if (typeof value === 'number' && Number.isFinite(value)) (this.settings as Record<string, number>)[key] = value
     }
     this.build()
+  }
+}
+
+export interface ReverbSettings {
+  /** Seconds for the tail to fall 60 dB. */
+  decay?: number
+  /** Seconds before the tail starts. */
+  preDelay?: number
+  /** Where the tail's top end rolls off, in hertz. */
+  tone?: number
+  /** Levels in dB; at the fader floor, off. */
+  dry?: number
+  wet?: number
+}
+
+const FLOOR_DB = -60
+const levelOf = (db: number) => (db <= FLOOR_DB ? 0 : toGain(db))
+
+/**
+ * A room from a ConvolverNode: its impulse is stereo noise falling 60 dB over the decay time, different on each
+ * side so the room sounds wide. The convolver adds no delay of its own.
+ */
+class WebReverb extends WebDevice {
+  private readonly dryGain: GainNode
+  private readonly wetGain: GainNode
+  private readonly delay: DelayNode
+  private readonly convolver: ConvolverNode
+  private readonly toneFilter: BiquadFilterNode
+  private settings: Required<ReverbSettings> = { decay: 1.6, preDelay: 0.01, tone: 7000, dry: 0, wet: -12 }
+  private impulseFor = 0
+  private impulseTimer: ReturnType<typeof setTimeout> | undefined
+
+  constructor(ctx: AudioContext) {
+    super(ctx)
+    this.dryGain = ctx.createGain()
+    this.wetGain = ctx.createGain()
+    this.delay = ctx.createDelay(0.25)
+    this.convolver = ctx.createConvolver()
+    this.toneFilter = ctx.createBiquadFilter()
+    this.toneFilter.type = 'lowpass'
+    this.input.connect(this.dryGain).connect(this.output)
+    this.input.connect(this.delay).connect(this.convolver).connect(this.toneFilter).connect(this.wetGain).connect(this.output)
+    this.build()
+  }
+
+  private build(): void {
+    const s = this.settings
+    this.params = [
+      { id: 1, name: 'Decay', min: 0.2, max: 8, defaultValue: 1.6, value: s.decay, text: '' },
+      { id: 2, name: 'Pre-delay', min: 0, max: 0.2, defaultValue: 0.01, value: s.preDelay, text: '' },
+      { id: 3, name: 'Tone', min: 0, max: 1, defaultValue: shareOfHz(7000), value: shareOfHz(s.tone), text: '' },
+      { id: 4, name: 'Dry', min: FLOOR_DB, max: 6, defaultValue: 0, value: s.dry, text: '' },
+      { id: 5, name: 'Wet', min: FLOOR_DB, max: 6, defaultValue: -12, value: s.wet, text: '' },
+    ]
+    for (const p of this.params) this.apply(p)
+    this.describe()
+    this.makeImpulse()
+  }
+
+  /** A new impulse when the decay changes, once a slider rests for a moment. */
+  private makeImpulse(): void {
+    clearTimeout(this.impulseTimer)
+    if (this.impulseFor === this.settings.decay) return
+    this.impulseTimer = setTimeout(() => {
+      const decay = this.settings.decay
+      const rate = this.ctx.sampleRate
+      const length = Math.max(1, Math.round(decay * rate))
+      const impulse = this.ctx.createBuffer(2, length, rate)
+      for (let c = 0; c < 2; c++) {
+        const data = impulse.getChannelData(c)
+        for (let i = 0; i < length; i++) data[i] = (Math.random() * 2 - 1) * Math.exp((-6.9 * i) / length)
+      }
+      this.convolver.buffer = impulse
+      this.impulseFor = decay
+    }, this.impulseFor ? 120 : 0)
+  }
+
+  protected apply(param: ClapParam): void {
+    const s = this.settings
+    const v = param.value
+    if (param.id === 1) {
+      s.decay = v
+      this.makeImpulse()
+    } else if (param.id === 2) s.preDelay = v
+    else if (param.id === 3) s.tone = hzOf(v)
+    else if (param.id === 4) s.dry = v
+    else if (param.id === 5) s.wet = v
+    this.delay.delayTime.value = s.preDelay
+    this.toneFilter.frequency.value = Math.min(s.tone, this.ctx.sampleRate / 2 - 1)
+    this.dryGain.gain.value = levelOf(s.dry)
+    this.wetGain.gain.value = levelOf(s.wet)
+  }
+
+  protected describe(): void {
+    for (const p of this.params) {
+      p.text = p.id === 1 ? `${p.value.toFixed(1)} s`
+        : p.id === 2 ? `${Math.round(p.value * 1000)} ms`
+        : p.id === 3 ? hzText(hzOf(p.value))
+        : p.value <= FLOOR_DB ? 'Off' : dbText(p.value)
+    }
+  }
+
+  async saveState(): Promise<ArrayBuffer> {
+    return encode(this.settings)
+  }
+
+  async loadState(bytes: ArrayBuffer): Promise<void> {
+    const saved = decode<ReverbSettings>(bytes)
+    for (const [key, value] of Object.entries(saved)) {
+      if (typeof value === 'number' && Number.isFinite(value)) (this.settings as Record<string, number>)[key] = value
+    }
+    this.build()
+  }
+
+  destroy(): void {
+    clearTimeout(this.impulseTimer)
+    super.destroy()
   }
 }
