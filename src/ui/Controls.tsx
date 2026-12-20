@@ -260,6 +260,9 @@ export function SettingsPanel({ session, onCalibrate }: { session: Session; onCa
         <Switch checked={prefs.hints} onChange={(hints) => set({ hints })} hint="In Wait mode, show the note and key after three seconds or a wrong note. Notes played with a hint earn half credit.">
           Show hints
         </Switch>
+        <Switch checked={prefs.missLabel} onChange={(missLabel) => set({ missLabel })} hint="On the staff, a short message names the note you played and the one that was expected.">
+          Explain wrong notes
+        </Switch>
       </section>
       <section>
         <h4>Sound</h4>
