@@ -115,6 +115,8 @@ export interface Prefs {
   countIn: boolean
   /** Wait mode: show the keys when stuck (3 s, or after a wrong note). */
   hints: boolean
+  /** On a wrong note, a short message on the staff names the note played and the one expected. */
+  missLabel: boolean
   /** The keys being held, drawn faintly on the staff at the cursor: right-hand staff from middle C up. */
   showPlayed: boolean
   /** Measured delay between hearing a note and the key press arriving, in ms. */
@@ -157,6 +159,7 @@ const defaultPrefs: Prefs = {
   metronome: false,
   countIn: true,
   hints: true,
+  missLabel: true,
   showPlayed: true,
   latency: 0,
   readAhead: 'off',

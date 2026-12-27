@@ -691,7 +691,9 @@ export function StaffView({ session }: { session: Session }) {
       }
       add('ghost', { left: `${x}px`, top: `${cy - head.height / 2}px`, width: `${w}px`, height: `${head.height}px` })
       if (got.accidental) add('ghost-acc', { left: `${x - space * 1.05}px`, top: `${cy - space * 1.1}px`, fontSize: `${space * 2}px` }, got.accidental > 0 ? '♯' : '♭')
-      add('miss-label', { left: `${x + w / 2}px`, top: `${Math.min(cy, lines[0] ?? cy) - space * 2.6}px` }, describeMiss(pitch, near.pitch, want, prefer))
+      if (session.prefs.missLabel) {
+        add('miss-label', { left: `${x + w / 2}px`, top: `${Math.min(cy, lines[0] ?? cy) - space * 2.6}px` }, describeMiss(pitch, near.pitch, want, prefer))
+      }
       clearTimeout(markTimer)
       markTimer = window.setTimeout(() => marks.replaceChildren(), 2600)
     }
@@ -814,6 +816,7 @@ export function StaffView({ session }: { session: Session }) {
       session.on('played', syncPlayed),
       session.on('change', () => {
         if (session.prefs.showPlayed !== showingPlayed) syncPlayed()
+        if (!session.prefs.missLabel) marks.querySelector('.miss-label')?.remove()
         markMine()
         markPart()
       }),
